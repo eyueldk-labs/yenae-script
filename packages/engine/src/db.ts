@@ -129,6 +129,12 @@ export class Store {
     );
   }
 
+  /** A script's file moved: its runs and schedule go with it. */
+  renameScript(from: string, to: string) {
+    this.db.run("UPDATE runs SET script = ? WHERE script = ?", [to, from]);
+    this.db.run("UPDATE OR REPLACE schedules SET script = ? WHERE script = ?", [to, from]);
+  }
+
   schedules(): ScheduleRow[] {
     return (this.db.query("SELECT * FROM schedules").all() as any[]).map((r) => ({
       script: r.script,

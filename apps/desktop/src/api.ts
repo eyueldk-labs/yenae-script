@@ -102,6 +102,8 @@ export interface State {
   startup: string[];
   /** Named sets of values saved for a script. */
   presets: Record<string, Preset[]>;
+  /** Scripts that moved to packages of their own (old id -> new id). */
+  moved: Record<string, string>;
   platform: string;
 }
 

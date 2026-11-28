@@ -4,7 +4,7 @@ A small desktop app for your own TypeScript scripts. Pick a script, fill in its 
 
 ## How scripts are organised
 
-Your scripts folder (default `~/yenae-scripts`, changeable in Settings) holds packages. Each package is one npm package with one or more scripts; a new script gets a package of its own:
+Your scripts folder (default `~/yenae-scripts`, changeable in Settings) holds packages. Each package is one npm package; every script gets a package of its own:
 
 ```
 yenae-scripts/

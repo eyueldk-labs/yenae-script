@@ -233,3 +233,33 @@ test("presets are kept per script, named once each", () => {
   engine.setPresets("p/scripts/ask.ts", []);
   expect(engine.state().presets["p/scripts/ask.ts"]).toBeUndefined();
 });
+
+test("splitting packages carries a script's history, schedule, group and presets along", async () => {
+  const root = mkdtempSync(join(tmpdir(), "yenae-split-"));
+  const ws = join(root, "ws");
+  const data = join(root, "data");
+  // An older app: one package with two scripts, and things remembered about one of them.
+  const before = new Engine(data, { workspace: ws, port: 0 }, { examples: false });
+  before.stop();
+  rmSync(join(ws, ".yenae", "split-packages.json"), { force: true });
+  mkdirSync(join(ws, "tools/scripts"), { recursive: true });
+  writeFileSync(join(ws, "tools/package.json"), JSON.stringify({ name: "tools" }));
+  writeFileSync(join(ws, "tools/scripts/a.ts"), `console.log("a")`);
+  writeFileSync(join(ws, "tools/scripts/b.ts"), `console.log("b")`);
+  before.store.insertRun({ id: "r1", script: "tools/scripts/a.ts", params: {}, source: "manual", status: "ok", exitCode: 0, error: null, startedAt: 1, endedAt: 2 } as any);
+  before.store.saveSchedule({ script: "tools/scripts/a.ts", every: "1h", params: {}, enabled: false, nextRun: null, lastRunId: null });
+  before.store.setValue((before as any).layoutKey, { favourites: [], items: [{ type: "folder", id: "g", name: "Daily", scripts: ["tools/scripts/a.ts"] }] });
+  writeFileSync(join(data, "presets.json"), JSON.stringify({ "tools/scripts/a.ts": [{ name: "P", values: {} }] }));
+
+  const e = new Engine(data, { workspace: ws, port: 0 }, { examples: false });
+  e.start();
+  await e.scanning;
+  const st = e.state();
+  expect(st.scripts.map((s) => s.id).sort()).toEqual(["a/scripts/a.ts", "b/scripts/b.ts"]);
+  expect(e.store.listRuns("a/scripts/a.ts", 10).map((r) => r.id)).toEqual(["r1"]);
+  expect(st.schedules.map((s) => s.script)).toEqual(["a/scripts/a.ts"]);
+  expect(st.layout.items.find((i) => i.type === "folder")).toEqual({ type: "folder", id: "g", name: "Daily", scripts: ["a/scripts/a.ts"] });
+  expect(Object.keys(st.presets)).toEqual(["a/scripts/a.ts"]);
+  expect(st.moved["tools/scripts/a.ts"]).toBe("a/scripts/a.ts");
+  e.stop();
+}, 30_000);

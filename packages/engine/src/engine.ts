@@ -10,6 +10,7 @@ import { openInEditor, revealPath } from "./launch";
 import { agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery } from "./paths";
+import { splitMoves, splitPackages } from "./split";
 import type { RunSource, RunSummary } from "./db";
 import { normalizeLayout, type Layout } from "./layout";
 
@@ -189,6 +190,11 @@ export class Engine {
     mkdirSync(this.settings.workspace, { recursive: true });
     ensureWorkspace(this.settings.workspace, { url: this.mcpUrl, token: this.settings.token });
     if (this.opts.examples !== false) seedExamples(this.settings.workspace);
+    try {
+      this.applyMoves(splitPackages(this.settings.workspace));
+    } catch (e: any) {
+      console.error(`Couldn't give each script its own package: ${e?.message ?? e}`);
+    }
     ensureBridge(this.settings.workspace);
     this.emptyOldTrash();
     this.watcher?.close();
@@ -204,6 +210,24 @@ export class Engine {
       this.watcher = null; // Still works; changes show after a manual refresh.
     }
     this.rescan();
+  }
+
+  /** Scripts moved to packages of their own: their history, schedule, place and settings follow. */
+  private applyMoves(moved: Record<string, string>) {
+    const entries = Object.entries(moved);
+    if (!entries.length) return;
+    const to = (id: string) => moved[id] ?? id;
+    for (const [from, dest] of entries) this.store.renameScript(from, dest);
+    const layout = this.store.getValue(this.layoutKey) as Layout | null;
+    if (layout?.items)
+      this.store.setValue(this.layoutKey, {
+        favourites: (layout.favourites ?? []).map(to),
+        items: layout.items.map((i) => (i.type === "folder" ? { ...i, scripts: i.scripts.map(to) } : { ...i, id: to(i.id) })),
+      });
+    const st = this.readStartup();
+    this.writeStartup({ ...st, scripts: Object.fromEntries(Object.entries(st.scripts).map(([k, v]) => [to(k), v])) });
+    const presets = this.presets();
+    if (Object.keys(presets).length) writeFileSync(this.presetsPath, JSON.stringify(Object.fromEntries(Object.entries(presets).map(([k, v]) => [to(k), v])), null, 2));
   }
 
   rescan(): Promise<void> {
@@ -266,6 +290,8 @@ export class Engine {
       live: [...this.runs.live.keys()].map((id) => this.runs.get(id)),
       harnesses: detectAgents(),
       startup: this.startupScripts(),
+      // Scripts that moved to packages of their own, so the window can carry over what it remembers.
+      moved: splitMoves(this.settings.workspace),
       presets: this.presets(),
       platform: process.platform,
     };

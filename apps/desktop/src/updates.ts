@@ -47,7 +47,6 @@ export function onUpdateStatus(cb: (s: UpdateStatus) => void): () => void {
 export const checkUpdates = () => invoke<boolean>("check_updates");
 /** Restarts into the ready version now, or as soon as nothing is running. */
 export const applyUpdate = () => invoke<void>("apply_update");
-export const dismissWhatsNew = () => invoke<void>("dismiss_whats_new").catch(() => {});
 
 /** Tells the shell this interface drew, so a freshly applied version is known to work. */
 export function reportUiReady() {

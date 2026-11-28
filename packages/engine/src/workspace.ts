@@ -10,7 +10,7 @@ const SDK_VERSION = "0.1.0";
 export const AGENTS_MD = `# Yenae Script workspace
 
 Each folder with a \`package.json\` is a package: its own npm package, holding one or more scripts.
-A new script usually gets a package of its own. Scripts are TypeScript files under the package's
+Every script gets a package of its own. Scripts are TypeScript files under the package's
 \`scripts/\` folder. (How scripts are grouped in the app's launcher is separate, and kept by the app.)
 Put shared code in \`lib/\` (never listed as scripts). Files starting with \`_\` are skipped too.
 
@@ -124,10 +124,14 @@ export function seedExamples(workspace: string) {
   const hasProject = readdirSync(workspace, { withFileTypes: true }).some(
     (d) => d.isDirectory() && !d.name.startsWith(".") && existsSync(join(workspace, d.name, "package.json")),
   );
-  if (!hasProject && !existsSync(join(workspace, "examples"))) {
-    createProject(workspace, "examples");
-    for (const [file, body] of Object.entries(EXAMPLES)) writeFileSync(join(workspace, "examples", "scripts", file), body);
-  }
+  // Each example is a package of its own, like every new script.
+  if (!hasProject)
+    for (const [file, body] of Object.entries(EXAMPLES)) {
+      const pkg = file.replace(/\.ts$/, "");
+      if (existsSync(join(workspace, pkg))) continue;
+      createProject(workspace, pkg);
+      writeFileSync(join(workspace, pkg, "scripts", file), body);
+    }
   mkdirSync(join(workspace, ".yenae"), { recursive: true });
   writeFileSync(marker, new Date().toISOString() + "\n");
 }

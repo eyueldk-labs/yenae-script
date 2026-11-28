@@ -9,7 +9,7 @@ import { Panel, type Opening } from "./Panel";
 import { isLive } from "./fmt";
 import { store } from "./store";
 import { setHueIds } from "./icons";
-import { applyUpdate, dismissWhatsNew, noteLines, reportUiReady, useUpdateStatus } from "./updates";
+import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
 
 export function App() {
   const [api, setApi] = useState<Api | null>(null);
@@ -135,7 +135,9 @@ export function App() {
   // Updates download by themselves; this only shows what is ready or just happened.
   const upd = useUpdateStatus();
   const [laterFor, setLaterFor] = useState<string | null>(null);
-  const [notesOpen, setNotesOpen] = useState(false);
+  // An update error dismissed here stays hidden until a different one comes.
+  const [hiddenError, setHiddenError] = useState<string | null>(null);
+  const shownError = upd?.error && upd.error !== hiddenError ? upd.error : null;
 
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const attention = useMemo(() => (state ? attentionOf(state, runs) : { needs: [], running: [] }), [state, runs, tick]);
@@ -145,6 +147,18 @@ export function App() {
     if (!isTauri()) return;
     import("@tauri-apps/api/core").then(({ invoke }) => invoke("set_attention", { count: attention.needs.length })).catch(() => {});
   }, [attention.needs.length]);
+
+  // Scripts that moved to packages of their own: what this window remembers for them follows.
+  useEffect(() => {
+    if (!state?.moved) return;
+    for (const [from, to] of Object.entries(state.moved)) {
+      for (const k of ["values", "valuesAt"]) {
+        const v = store.get<unknown>(`${k}:${from}`, null);
+        if (v !== null && store.get<unknown>(`${k}:${to}`, null) === null) store.set(`${k}:${to}`, v);
+      }
+    }
+    if (selected && state.moved[selected]) setSelected(state.moved[selected]!);
+  }, [state?.moved]);
 
   // The tray's right-click menu has Scripts, laid out like the home screen, to run one without opening the window.
   const trayItems = state
@@ -408,42 +422,22 @@ export function App() {
           </div>
         )}
         <main className="catalog-body" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}>
-          {!query && upd && (upd.applying || upd.error || (upd.ready && laterFor !== upd.ready) || upd.whatsNew) && (
-            <div className={`update-bar ${upd.error ? "bad" : ""} ${notesOpen ? "open" : ""}`} role="status">
-              <span className={`dot ${upd.error ? "failed" : "ok"}`} aria-hidden />
+          {/* After an update nothing pops up: its notes are under Settings → What's new. */}
+          {!query && upd && (upd.applying || shownError || (upd.ready && laterFor !== upd.ready)) && (
+            <div className={`update-bar ${shownError ? "bad" : ""}`} role="status">
+              <span className={`dot ${shownError ? "failed" : "ok"}`} aria-hidden />
               <span className="grow">
                 {upd.applying ? (
                   "Updating…"
-                ) : upd.error ? (
-                  upd.error
-                ) : upd.ready ? (
-                  upd.waiting ? (
-                    <>Version {upd.ready} installs as soon as your running scripts finish.</>
-                  ) : (
-                    <>Version {upd.ready} is ready.</>
-                  )
+                ) : shownError ? (
+                  shownError
+                ) : upd.waiting ? (
+                  <>Version {upd.ready} installs as soon as your running scripts finish.</>
                 ) : (
-                  <>
-                    <b>Updated to {upd.whatsNew!.version}.</b>
-                    {noteLines(upd.whatsNew!.notes).length > 0 && (
-                      <>
-                        {" "}
-                        <button className="link" aria-expanded={notesOpen} onClick={() => setNotesOpen(!notesOpen)}>
-                          What's new
-                        </button>
-                      </>
-                    )}
-                    {notesOpen && (
-                      <ul className="whats-new">
-                        {noteLines(upd.whatsNew!.notes).map((l, i) => (
-                          <li key={i}>{l}</li>
-                        ))}
-                      </ul>
-                    )}
-                  </>
+                  <>Version {upd.ready} is ready.</>
                 )}
               </span>
-              {upd.ready && !upd.applying && !upd.waiting && !upd.error && (
+              {upd.ready && !upd.applying && !upd.waiting && !shownError && (
                 <button className="primary small-btn" onClick={() => applyUpdate().catch(() => {})}>
                   Restart to update
                 </button>
@@ -451,9 +445,9 @@ export function App() {
               {!upd.applying && (
                 <button
                   className="ib"
-                  aria-label={upd.ready && !upd.error ? "Later" : "Dismiss"}
-                  title={upd.ready && !upd.error ? "Later" : "Dismiss"}
-                  onClick={() => (upd.ready && !upd.error ? setLaterFor(upd.ready) : dismissWhatsNew())}
+                  aria-label={shownError ? "Dismiss" : "Later"}
+                  title={shownError ? "Dismiss" : "Later"}
+                  onClick={() => (shownError ? setHiddenError(shownError) : setLaterFor(upd.ready))}
                 >
                   <X size={16} aria-hidden />
                 </button>

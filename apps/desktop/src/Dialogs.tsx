@@ -2,7 +2,7 @@ import { Suspense, lazy, useEffect, useId, useRef, useState, type ReactNode } fr
 import { X } from "lucide-react";
 import { isTauri, type Api, type State } from "./api";
 import { PathField } from "./PathField";
-import { applyUpdate, checkUpdates, useUpdateStatus } from "./updates";
+import { applyUpdate, checkUpdates, noteLines, useUpdateStatus } from "./updates";
 import { AiConnect } from "./AiConnect";
 import { MOD } from "./fmt";
 
@@ -479,7 +479,9 @@ export function ConfirmDeleteDialog({ name, onClose, onDelete }: { name: string;
 function VersionRow() {
   const upd = useUpdateStatus();
   const [asked, setAsked] = useState(false);
+  const [notes, setNotes] = useState(false);
   if (!upd) return null;
+  const news = upd.whatsNew?.version === upd.version ? noteLines(upd.whatsNew.notes) : [];
   const note = upd.applying
     ? "Updating…"
     : upd.ready
@@ -518,7 +520,22 @@ function VersionRow() {
       </div>
       <div className="hint" role="status">
         {note}
+        {news.length > 0 && (
+          <>
+            {" "}
+            <button type="button" className="link small" aria-expanded={notes} onClick={() => setNotes(!notes)}>
+              What's new
+            </button>
+          </>
+        )}
       </div>
+      {notes && (
+        <ul className="hint whats-new">
+          {news.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

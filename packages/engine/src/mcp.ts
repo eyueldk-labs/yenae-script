@@ -81,7 +81,7 @@ export function mcpTools(engine: Engine): Tool[] {
     {
       name: "write_file",
       description:
-        "Create or overwrite a file in the workspace. Scripts go in <package>/scripts/. A new script usually gets its own package: create it first with create_package.",
+        "Create or overwrite a file in the workspace. Scripts go in <package>/scripts/. Every script gets its own package: create it first with create_package.",
       inputSchema: obj({ path: str("Workspace-relative path"), content: str("Full file content") }, ["path", "content"]),
       call: async ({ path, content }) => {
         if (/(^|[\\/])(node_modules|\.yenae)([\\/]|$)/.test(path)) throw new Error("That folder is managed by the app.");

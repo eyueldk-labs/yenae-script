@@ -626,3 +626,5 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 .preset-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
 .preset-bar select { flex: 0 1 220px; min-width: 0; }
 .preset-bar input { flex: 1 1 180px; min-width: 0; }
+
+.whats-new { margin: 6px 0 0; padding-left: 18px; }
