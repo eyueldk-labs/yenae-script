@@ -628,3 +628,4 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 .preset-bar input { flex: 1 1 180px; min-width: 0; }
 
 .whats-new { margin: 6px 0 0; padding-left: 18px; }
+.fail-msg { white-space: pre-line; }

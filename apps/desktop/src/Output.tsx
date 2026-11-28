@@ -50,8 +50,14 @@ export function RunOutput({
   // showed before failing stay visible.
   if (run.status === "failed") {
     const errText = run.events.filter((e) => e.t === "err").map((e) => (e as { text: string }).text).join("");
-    const first = errText.split("\n").find((l) => l.trim() && !/^\s+at\s/.test(l)) ?? run.error ?? "";
-    const message = first ? (friendlyError(first) ?? plainError(first)) : "Something went wrong while it ran.";
+    const lines = errText.split("\n").filter((l) => l.trim() && !/^\s+at\s/.test(l));
+    const first = lines[0] ?? run.error ?? "";
+    // Values typed wrong: every problem, one per line ("Send to: Invalid email address").
+    const message = /^(error: )?InputError: /i.test(first)
+      ? lines.map((l) => plainError(l)).join("\n")
+      : first
+        ? (friendlyError(first) ?? plainError(first))
+        : "Something went wrong while it ran.";
     const details = [
       ...run.events.flatMap((e) => (e.t === "out" || e.t === "err" || e.t === "sys" ? [e.text.replace(/\n$/, "")] : [])),
       ...tech,

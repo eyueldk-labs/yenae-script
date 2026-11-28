@@ -278,7 +278,7 @@ export function Panel({
                             Use these values
                           </button>
                         )}
-                        {run.status === "failed" && agent && (
+                        {run.status === "failed" && agent && !inputError(run) && (
                           <>
                             <button onClick={() => fixFailure(run)}>Ask {short(agent.name)} to fix it</button>
                             <span className="muted small">Opens a window where it works on the fix.</span>
@@ -750,4 +750,9 @@ function runLabel(r: RunSummary) {
   if (r.status === "ok") return `Changed by ${a}`;
   if (r.status === "failed") return `${a} couldn't finish`;
   return STATUS[r.status];
+}
+
+/** The run failed on a value typed in the form (the script said so), not on the script. */
+function inputError(r: RunDetail) {
+  return r.events.some((e) => e.t === "err" && /(^|\n)(error: )?InputError: /i.test((e as { text: string }).text));
 }

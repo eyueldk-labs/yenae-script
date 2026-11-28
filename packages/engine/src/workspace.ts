@@ -61,6 +61,15 @@ export default defineScript({
 - Params become a form; most scripts need none or one. Kinds: \`text\`, \`number\`, \`boolean\`, \`select\`, \`file\`, \`folder\`,
   and \`secret\` for passwords, API keys and tokens (hidden in the form, never kept in run history).
   Modifiers: \`.label()\`, \`.describe()\`, \`.default()\`, \`.optional()\`.
+- Need checks on the values (patterns, lengths, emails…)? \`params\` can be a Zod 4 object instead
+  (\`bun add zod\` in the package). The app draws the same form from it and checks values with it:
+  \`\`\`ts
+  params: z.object({
+    folder: z.string().meta({ kind: "folder", title: "Photos" }),   // kind: "folder" | "file" | "secret"
+    days: z.number().int().min(1).default(30).meta({ title: "Older than (days)" }),
+    email: z.email().optional().describe("Where to send the report"),  // describe() is the hint
+  }),
+  \`\`\`
 - Ask while running: \`ask.text\`, \`ask.select\`, \`ask.confirm\`, \`ask.file\`, \`ask.folder\`.
 - Show results: \`show.text\`, \`show.markdown\`, \`show.table(rows)\`.
 - Keep all work inside \`run\`. The app imports the file to read its params, so top-level code runs then too.

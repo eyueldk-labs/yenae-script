@@ -101,14 +101,27 @@ export interface ScriptMeta {
   schedule?: Schedule;
 }
 
-export interface ScriptDefinition<P extends Params = Params> {
+/** A Zod object schema (zod 4), as an alternative to the builder for a script's form. */
+export interface ZodObjectLike<T = Record<string, unknown>> {
+  _zod: unknown;
+  safeParse(v: unknown): { success: true; data: T } | { success: false; error: unknown };
+  /** Type marker only. */
+  _output?: T;
+}
+
+export interface ScriptDefinition<P extends Params | ZodObjectLike = Params> {
   name: string;
   description?: string;
   /** The tile icon in the app, e.g. "download". See ICONS. */
   icon?: IconName;
+  /**
+   * The form: fields from this SDK's builder (\`text()\`, \`number()\`, …), or a Zod object
+   * schema. With Zod, \`.meta({ title: "Label" })\` names a field, \`.describe()\` adds a hint,
+   * and \`.meta({ kind: "folder" | "file" | "secret" })\` picks the input.
+   */
   params?: P;
   schedule?: Schedule;
-  run: (params: ParamValues<P>) => unknown | Promise<unknown>;
+  run: (params: P extends ZodObjectLike<infer T> ? T : P extends Params ? ParamValues<P> : never) => unknown | Promise<unknown>;
 }
 
 export const DEFINITION = Symbol.for("yenae-script.definition");
@@ -119,13 +132,23 @@ export interface DefinedScript {
   run: (params: Record<string, unknown>) => unknown | Promise<unknown>;
 }
 
-export function defineScript<P extends Params = {}>(def: ScriptDefinition<P>): DefinedScript {
-  const params: Record<string, ParamSpec> = {};
-  for (const [key, p] of Object.entries(def.params ?? {})) params[key] = p.spec;
+export function defineScript<P extends Params | ZodObjectLike = {}>(def: ScriptDefinition<P>): DefinedScript {
+  const zod = isZod(def.params) ? def.params : null;
+  const z = zod ? zodModule(callerFile()) : null;
+  const params: Record<string, ParamSpec> = zod ? zodToSpecs(z, zod) : {};
+  if (!zod) for (const [key, p] of Object.entries((def.params ?? {}) as Params)) params[key] = p.spec;
+  const run = def.run as DefinedScript["run"];
   const script: DefinedScript = {
     [DEFINITION]: true,
     meta: { name: def.name, description: def.description, icon: def.icon, params, schedule: def.schedule },
-    run: def.run as DefinedScript["run"],
+    // With Zod, values are checked (and converted) by the schema before the script sees them.
+    run: zod
+      ? (values) => {
+          const r = zod.safeParse(values);
+          if (!r.success) throw new InputError(zodIssues(r.error, params));
+          return run(r.data as Record<string, unknown>);
+        }
+      : run,
   };
   // Run directly with `bun file.ts`: no app host, so run with CLI args.
   // (Not under `bun test`, which makes the test file the main module.)
@@ -133,6 +156,62 @@ export function defineScript<P extends Params = {}>(def: ScriptDefinition<P>): D
     queueMicrotask(() => runStandalone(script));
   }
   return script;
+}
+
+// ---------------------------------------------------------------- zod
+
+function isZod(p: unknown): p is ZodObjectLike {
+  return !!p && typeof p === "object" && "_zod" in p && typeof (p as any).safeParse === "function";
+}
+
+/** The script's own Zod (from its package), so this SDK needs no copy of it. */
+function zodModule(scriptFile: string | undefined): any {
+  for (const from of [scriptFile && scriptFile.replace(/[\\/][^\\/]*$/, ""), process.cwd()]) {
+    if (!from) continue;
+    try {
+      return require(Bun.resolveSync("zod", from));
+    } catch {}
+  }
+  throw new Error("This script's form uses Zod, but Zod isn't installed in its package. Run: bun add zod");
+}
+
+/** A value in the form that isn't right: the person fixes it, not the script. */
+export class InputError extends Error {
+  override name = "InputError";
+}
+
+/** "Send to: Invalid email address", one line per problem, in the form's words. */
+function zodIssues(error: any, specs: Record<string, ParamSpec>) {
+  const issues: { path?: PropertyKey[]; message: string }[] = error?.issues ?? [];
+  if (!issues.length) return String(error);
+  return issues
+    .map((i) => {
+      const key = String(i.path?.[0] ?? "");
+      const label = specs[key]?.label ?? key;
+      return label ? `${label}: ${i.message}` : i.message;
+    })
+    .join("\n");
+}
+
+/** A Zod object schema as the app's form fields, by way of JSON Schema. */
+function zodToSpecs(z: any, schema: ZodObjectLike): Record<string, ParamSpec> {
+  const json = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
+  const required = new Set<string>(json.required ?? []);
+  const out: Record<string, ParamSpec> = {};
+  for (const [key, raw] of Object.entries<any>(json.properties ?? {})) {
+    // An optional field may come as anyOf [type, null].
+    const p = raw.anyOf?.find((x: any) => x.type && x.type !== "null") ?? raw;
+    const base = { label: raw.title ?? p.title, description: raw.description ?? p.description, default: raw.default ?? p.default, optional: !required.has(key) && raw.default === undefined };
+    const meta = raw.kind ?? p.kind;
+    let spec: ParamSpec;
+    if (p.enum) spec = { kind: "select", options: p.enum.map((v: unknown) => ({ value: String(v), label: String(v) })) };
+    else if (p.type === "number" || p.type === "integer") spec = { kind: "number", min: p.minimum, max: p.maximum };
+    else if (p.type === "boolean") spec = { kind: "boolean" };
+    else if (meta === "file" || meta === "folder") spec = { kind: meta };
+    else spec = { kind: "text", secret: meta === "secret" || undefined, multiline: raw.multiline ?? p.multiline, placeholder: raw.placeholder ?? p.placeholder };
+    out[key] = Object.fromEntries(Object.entries({ ...spec, ...base }).filter(([, v]) => v !== undefined)) as ParamSpec;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- host
