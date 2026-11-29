@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 
 
@@ -23,11 +24,13 @@ export function openPath(path: string) {
 
 /** Shows a file in the system's file manager (Explorer on Windows), selected where it can. */
 export function revealPath(path: string) {
-  const cmd =
-    process.platform === "win32"
-      ? ["explorer.exe", `/select,${path}`]
-      : process.platform === "darwin"
-        ? ["open", "-R", path]
-        : ["xdg-open", dirname(path)];
-  Bun.spawn(cmd, { stdio: ["ignore", "ignore", "ignore"], windowsHide: true } as any);
+  if (process.platform === "win32") {
+    // Explorer wants exactly /select,"C:\path with spaces": passed through as is, and not
+    // hidden (windowsHide would start Explorer's window hidden, so nothing seems to happen).
+    const target = existsSync(path) ? `/select,"${path}"` : `"${dirname(path)}"`;
+    Bun.spawn(["explorer.exe", target], { stdio: ["ignore", "ignore", "ignore"], windowsVerbatimArguments: true } as any);
+    return;
+  }
+  const cmd = process.platform === "darwin" ? ["open", "-R", path] : ["xdg-open", dirname(path)];
+  Bun.spawn(cmd, { stdio: ["ignore", "ignore", "ignore"] });
 }
