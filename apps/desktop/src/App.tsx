@@ -8,6 +8,7 @@ import { Home, attentionOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
 import { isLive } from "./fmt";
 import { store } from "./store";
+import { useRunFeedback } from "./feedback";
 import { setHueIds } from "./icons";
 import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
 
@@ -142,11 +143,8 @@ export function App() {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const attention = useMemo(() => (state ? attentionOf(state, runs) : { needs: [], running: [] }), [state, runs, tick]);
 
-  // The tray says how many things need you while the window is hidden.
-  useEffect(() => {
-    if (!isTauri()) return;
-    import("@tauri-apps/api/core").then(({ invoke }) => invoke("set_attention", { count: attention.needs.length })).catch(() => {});
-  }, [attention.needs.length]);
+  // A dot on the tray icon and notifications, for what happens while the window isn't in front.
+  useRunFeedback(state, runs, attention.needs.filter((n) => !dismissed.has(n.run)).length);
 
   // Scripts that moved to packages of their own: what this window remembers for them follows.
   useEffect(() => {

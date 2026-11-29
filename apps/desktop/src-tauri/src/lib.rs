@@ -248,15 +248,21 @@ fn engine_info(engine: tauri::State<Engine>) -> Option<serde_json::Value> {
 
 /// The UI reports how many runs need the user (questions waiting, schedules failing),
 /// so the tray says so while the window is hidden.
+/// The tray icon says how things are without opening the window: a dot for running (teal),
+/// waiting for an answer (amber), failed (red) or just finished (green), and the tooltip says why.
 #[tauri::command]
-fn set_attention(app: AppHandle, count: u32) {
+fn set_tray_state(app: AppHandle, state: String, tip: String) {
+    use tauri::image::Image;
+    let rgba: &'static [u8] = match state.as_str() {
+        "running" => include_bytes!("../icons/tray/state-running.rgba"),
+        "waiting" => include_bytes!("../icons/tray/state-waiting.rgba"),
+        "failed" => include_bytes!("../icons/tray/state-failed.rgba"),
+        "done" => include_bytes!("../icons/tray/state-done.rgba"),
+        _ => include_bytes!("../icons/tray/state-idle.rgba"),
+    };
     if let Some(tray) = app.tray_by_id("tray") {
-        let tip = match count {
-            0 => "Yenae Script".to_string(),
-            1 => "Yenae Script: 1 needs you".to_string(),
-            n => format!("Yenae Script: {n} need you"),
-        };
-        let _ = tray.set_tooltip(Some(tip));
+        let _ = tray.set_icon(Some(Image::new(rgba, 32, 32)));
+        let _ = tray.set_tooltip(Some(if tip.is_empty() { "Yenae Script".to_string() } else { format!("Yenae Script: {tip}") }));
     }
 }
 
@@ -411,6 +417,7 @@ pub fn run() {
 
     tauri::Builder::default()
         // A second launch focuses the running app instead of starting another engine.
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -433,7 +440,7 @@ pub fn run() {
             engine_info,
             engine_status,
             restart_engine,
-            set_attention,
+            set_tray_state,
             update_status,
             check_updates,
             apply_update,
