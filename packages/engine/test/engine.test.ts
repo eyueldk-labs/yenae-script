@@ -275,3 +275,13 @@ test("a single file in the scripts folder is a script, with @yenae/script and no
   expect((await engine.runs.whenDone(run.id)).status).toBe("ok");
   expect(JSON.stringify(engine.runs.get(run.id)!.events)).toContain("hi Ann");
 }, 30_000);
+
+test("a script's packages are fetched before its first run, even ones loaded inside run()", async () => {
+  const ws = join(dir, "ws");
+  const cache = process.env.BUN_INSTALL_CACHE_DIR!;
+  writeFileSync(join(ws, "later.ts"), `// Loads a package only when it runs\nconst { default: isOdd } = await import("is-odd@3");\nconsole.log(isOdd(3));`);
+  await engine.rescan();
+  const fetched = () => require("node:fs").readdirSync(cache).some((n: string) => n.startsWith("is-odd@3"));
+  for (let i = 0; i < 100 && !fetched(); i++) await Bun.sleep(200);
+  expect(fetched()).toBe(true);
+}, 40_000);

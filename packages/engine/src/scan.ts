@@ -178,6 +178,24 @@ function limiter(n: number) {
 }
 const limit = limiter(4);
 
+/** Scripts whose packages were fetched ahead of a run, by file and version of the file. */
+const warmed = new Map<string, string>();
+
+/**
+ * Fetches a script's packages in the background (once per version of the file), so its
+ * first Run doesn't wait on downloads. Never holds up the scan.
+ */
+function warmUp(path: string, stamp: string) {
+  if (warmed.get(path) === stamp) return;
+  warmed.set(path, stamp);
+  limit(async () => {
+    const proc = Bun.spawn([...RUN_SCRIPT, "warm", path], { cwd: dirname(path), env: { ...process.env }, stdout: "ignore", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
+    const t = setTimeout(() => proc.kill(), 120_000);
+    await proc.exited;
+    clearTimeout(t);
+  }).catch(() => {});
+}
+
 export async function scanWorkspace(workspace: string, store: Store): Promise<{ projects: Project[]; scripts: ScriptInfo[] }> {
   const projects = [...findProjects(workspace), ...findLooseFolders(workspace)];
   const scripts: ScriptInfo[] = [];
@@ -211,6 +229,10 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
               source = readFileSync(path, "utf8");
             } catch {}
             info.asks = /\bask\s*\.\s*(?:text|select|confirm|file|folder)\s*\(/.test(source);
+            try {
+              const f = statSync(path);
+              warmUp(path, `${f.mtimeMs}:${f.size}`);
+            } catch {}
             if (!/\bdefineScript\s*\(/.test(source)) {
               // Plain script: describing would run it, so read only a leading comment.
               const m = /^\s*(?:\/\/\s*(.+)|\/\*\*?\s*\n?\s*\*?\s*(.+))/.exec(source);

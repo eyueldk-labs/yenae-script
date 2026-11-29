@@ -29,6 +29,8 @@ async function doInstall(projectDir: string, log?: (line: string) => void) {
   log?.("Installing packages…");
   const proc = Bun.spawn([BUN, "install"], {
     cwd: projectDir,
+    // Into the app's own package cache (set by the engine), not a global one.
+    env: { ...process.env },
     stdout: "pipe",
     stderr: "pipe",
     stdin: "ignore",

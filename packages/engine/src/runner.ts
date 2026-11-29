@@ -90,11 +90,31 @@ function fail(e: unknown) {
   process.exitCode = 1;
 }
 
+/**
+ * Fetches every package the script imports (also ones loaded inside run()) without running
+ * any of it: resolving a package is enough for Bun to download it. So Run doesn't wait.
+ */
+async function warm(path: string) {
+  const { readFileSync } = await import("node:fs");
+  const { dirname } = await import("node:path");
+  const loader = /\.[mc]?jsx?$/.test(path) ? "jsx" : "tsx";
+  const imports = new Bun.Transpiler({ loader }).scanImports(readFileSync(path, "utf8"));
+  const bare = [...new Set(imports.map((i) => i.path))].filter(
+    (p) => !/^(\.|\/|[a-zA-Z]:[\\/]|node:|bun:|bun$)/.test(p) && p !== "@yenae/script" && p !== "yenae-script",
+  );
+  for (const spec of bare) {
+    try {
+      Bun.resolveSync(spec, dirname(path));
+    } catch {}
+  }
+}
+
 async function main() {
-  if (!scriptPath || (mode !== "describe" && mode !== "run")) {
-    console.error("usage: runner <describe|run> <script>");
+  if (!scriptPath || (mode !== "describe" && mode !== "run" && mode !== "warm")) {
+    console.error("usage: runner <describe|run|warm> <script>");
     process.exit(2);
   }
+  if (mode === "warm") return warm(scriptPath);
   if (mode === "describe") process.env.YENAE_DESCRIBE = "1";
 
   const mod = await import(pathToFileURL(scriptPath).href);
