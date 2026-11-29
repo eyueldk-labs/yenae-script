@@ -1,7 +1,7 @@
 /**
  * yenae-script: the small API that Yenae Script scripts import.
  *
- *   import { defineScript, text, folder, ask, show } from "yenae-script";
+ *   import { defineScript, text, folder, ask, show } from "@yenae/script";
  *
  *   export default defineScript({
  *     name: "Say hello",
@@ -164,7 +164,7 @@ function isZod(p: unknown): p is ZodObjectLike {
   return !!p && typeof p === "object" && "_zod" in p && typeof (p as any).safeParse === "function";
 }
 
-/** The script's own Zod (from its package), so this SDK needs no copy of it. */
+/** The script's own Zod (from its folder, or fetched on first use), so this SDK needs no copy of it. */
 function zodModule(scriptFile: string | undefined): any {
   for (const from of [scriptFile && scriptFile.replace(/[\\/][^\\/]*$/, ""), process.cwd()]) {
     if (!from) continue;
@@ -172,7 +172,8 @@ function zodModule(scriptFile: string | undefined): any {
       return require(Bun.resolveSync("zod", from));
     } catch {}
   }
-  throw new Error("This script's form uses Zod, but Zod isn't installed in its package. Run: bun add zod");
+  // A single-file script has no package: Bun fetches Zod 4 on first use.
+  return require("zod@4");
 }
 
 /** A value in the form that isn't right: the person fixes it, not the script. */

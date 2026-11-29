@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { ICONS } from "yenae-script";
+import { ICONS } from "@yenae/script";
 import { insideWorkspace, SDK_SOURCE } from "./paths";
 
 const ICON_LIST = ICONS.map((i) => `\`${i}\``).join(", ");
@@ -9,19 +9,21 @@ const SDK_VERSION = "0.1.0";
 
 export const AGENTS_MD = `# Yenae Script workspace
 
-Each folder with a \`package.json\` is a package: its own npm package, holding one or more scripts.
-Every script gets a package of its own. Scripts are TypeScript files under the package's
-\`scripts/\` folder. (How scripts are grouped in the app's launcher is separate, and kept by the app.)
-Put shared code in \`lib/\` (never listed as scripts). Files starting with \`_\` are skipped too.
+Each script is one TypeScript file in this folder (sub-folders are fine), e.g. \`resize-images.ts\`.
+There is no package.json and no node_modules: \`@yenae/script\` is provided by the app, and any
+other package a script imports is downloaded the first time it runs. Pin a version in the
+import when it matters: \`import { z } from "zod@4"\`, \`import dayjs from "dayjs@^1.11"\`.
+Never run \`bun add\` or \`npm install\`, and don't create a package.json.
 
 \`\`\`
-my-package/
-  package.json        # npm packages for the scripts in this package
-  scripts/
-    hello.ts          # one script
-    backups/nightly.ts
-  lib/helpers.ts      # imported by scripts
+resize-images.ts      # one script
+reports/weekly.ts     # sub-folders are fine
+lib/helpers.ts        # shared code, imported by scripts (never listed as one)
 \`\`\`
+
+Files starting with \`_\` are skipped. (How scripts are grouped in the app's launcher is
+separate, and kept by the app.) Older scripts may live in packages (a folder with package.json
+and scripts/); leave those as they are.
 
 ## Writing a script
 
@@ -31,7 +33,7 @@ result, so pick sensible values yourself, and only add a form field for somethin
 differs from run to run (like which folder). Every field gets a default that works.
 
 \`\`\`ts
-import { defineScript, text, number, boolean, select, file, folder, secret, ask, show } from "yenae-script";
+import { defineScript, text, number, boolean, select, file, folder, secret, ask, show } from "@yenae/script";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -62,7 +64,7 @@ export default defineScript({
   and \`secret\` for passwords, API keys and tokens (hidden in the form, never kept in run history).
   Modifiers: \`.label()\`, \`.describe()\`, \`.default()\`, \`.optional()\`.
 - Need checks on the values (patterns, lengths, emails…)? \`params\` can be a Zod 4 object instead
-  (\`bun add zod\` in the package). The app draws the same form from it and checks values with it:
+  (\`import { z } from "zod@4"\`). The app draws the same form from it and checks values with it:
   \`\`\`ts
   params: z.object({
     folder: z.string().meta({ kind: "folder", title: "Photos" }),   // kind: "folder" | "file" | "secret"
@@ -74,9 +76,8 @@ export default defineScript({
 - Show results: \`show.text\`, \`show.markdown\`, \`show.table(rows)\`.
 - Keep all work inside \`run\`. The app imports the file to read its params, so top-level code runs then too.
 - A file without \`defineScript\` is a plain script: it runs top to bottom with no form.
-- Add npm packages with \`bun add <pkg>\` inside the package. The app installs them when package.json changes.
-- Scripts run with Bun, with the package folder as the working directory.
-- Run one outside the app: \`bun scripts/hello.ts --name=value\`.
+- Use npm packages by importing them (\`import pLimit from "p-limit@6"\`); they're fetched on first run.
+- Scripts run with Bun, with the script's folder as the working directory.
 
 ## Tools for agents
 
@@ -95,7 +96,7 @@ export function ensureWorkspace(workspace: string, mcp: { url: string; token: st
   writeIfChanged(
     join(sdkDir, "package.json"),
     JSON.stringify(
-      { name: "yenae-script", version: SDK_VERSION, type: "module", main: "index.ts", types: "index.ts", exports: { ".": "./index.ts" } },
+      { name: "@yenae/script", version: SDK_VERSION, type: "module", main: "index.ts", types: "index.ts", exports: { ".": "./index.ts" } },
       null,
       2,
     ) + "\n",
@@ -105,6 +106,26 @@ export function ensureWorkspace(workspace: string, mcp: { url: string; token: st
   const agentsMd = join(workspace, "AGENTS.md");
   if (!existsSync(agentsMd) || readFileSync(agentsMd, "utf8").startsWith("# Yenae Script workspace\n")) writeIfChanged(agentsMd, AGENTS_MD);
   writeIfMissing(join(workspace, "CLAUDE.md"), "@AGENTS.md\n");
+  // Lets editors find @yenae/script (and its types) for single-file scripts.
+  writeIfMissing(
+    join(workspace, "tsconfig.json"),
+    JSON.stringify(
+      {
+        compilerOptions: {
+          target: "ESNext",
+          module: "Preserve",
+          moduleResolution: "Bundler",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+          allowImportingTsExtensions: true,
+          paths: { "@yenae/script": ["./.yenae/sdk/index.ts"], "yenae-script": ["./.yenae/sdk/index.ts"] },
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+  );
   // .mcp.json holds the engine token, so keep it out of git.
   writeIfMissing(join(workspace, ".gitignore"), "node_modules/\n.yenae/\n.mcp.json\n");
 
@@ -133,20 +154,17 @@ export function seedExamples(workspace: string) {
   const hasProject = readdirSync(workspace, { withFileTypes: true }).some(
     (d) => d.isDirectory() && !d.name.startsWith(".") && existsSync(join(workspace, d.name, "package.json")),
   );
-  // Each example is a package of its own, like every new script.
+  // Each example is one file, like every new script.
   if (!hasProject)
     for (const [file, body] of Object.entries(EXAMPLES)) {
-      const pkg = file.replace(/\.ts$/, "");
-      if (existsSync(join(workspace, pkg))) continue;
-      createProject(workspace, pkg);
-      writeFileSync(join(workspace, pkg, "scripts", file), body);
+      if (!existsSync(join(workspace, file))) writeFileSync(join(workspace, file), body);
     }
   mkdirSync(join(workspace, ".yenae"), { recursive: true });
   writeFileSync(marker, new Date().toISOString() + "\n");
 }
 
 const EXAMPLES: Record<string, string> = {
-  "say-hello.ts": `import { defineScript, text, number, ask, show } from "yenae-script";
+  "say-hello.ts": `import { defineScript, text, number, ask, show } from "@yenae/script";
 
 // A first script: fill in the form, press Run now, then answer its question.
 export default defineScript({
@@ -169,7 +187,7 @@ export default defineScript({
 `,
   "biggest-files.ts": `import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { defineScript, folder, show } from "yenae-script";
+import { defineScript, folder, show } from "@yenae/script";
 
 /** 532 -> "532 B", 48213 -> "47.1 KB", 3e9 -> "2.79 GB". */
 const readable = (b: number) =>
@@ -213,7 +231,7 @@ export function createProject(workspace: string, name: string): string {
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify(
-      { name: slug, private: true, type: "module", dependencies: { "yenae-script": "file:../.yenae/sdk" } },
+      { name: slug, private: true, type: "module", dependencies: { "@yenae/script": "file:../.yenae/sdk" } },
       null,
       2,
     ) + "\n",
@@ -240,7 +258,7 @@ export function createProject(workspace: string, name: string): string {
 }
 
 export function scriptTemplate(name: string, description: string) {
-  return `import { defineScript, text, show } from "yenae-script";
+  return `import { defineScript, text, show } from "@yenae/script";
 
 export default defineScript({
   name: ${JSON.stringify(name)},
@@ -255,7 +273,10 @@ export default defineScript({
 `;
 }
 
-/** Create `<project>/scripts/<file>.ts` and return its workspace-relative path. */
+/**
+ * Create a script and return its workspace-relative path: one file in the scripts folder
+ * (no package; a number is added if the name is taken), or \`<package>/scripts/<file>.ts\`.
+ */
 export function createScript(workspace: string, project: string, file: string, description: string): string {
   let rel = file.trim().replace(/\\/g, "/").replace(/^\/+/, "");
   if (!rel) throw new Error("Give the script a file name.");
@@ -264,7 +285,9 @@ export function createScript(workspace: string, project: string, file: string, d
     .split("/")
     .map((part, i, all) => (i === all.length - 1 ? slugify(part.replace(/\.[^.]+$/, "")) + part.slice(part.lastIndexOf(".")) : slugify(part)))
     .join("/");
-  const full = `${project}/scripts/${rel}`;
+  const single = !project || project === ".";
+  let full = single ? rel : `${project}/scripts/${rel}`;
+  if (single) for (let n = 2; existsSync(insideWorkspace(workspace, full)); n++) full = rel.replace(/(\.[^.]+)$/, `-${n}$1`);
   const abs = insideWorkspace(workspace, full);
   if (existsSync(abs)) throw new Error(`${full} already exists.`);
   mkdirSync(dirname(abs), { recursive: true });

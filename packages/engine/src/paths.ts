@@ -14,6 +14,12 @@ export const SDK_SOURCE = existsSync(join(import.meta.dir, "sdk", "index.ts"))
   ? join(import.meta.dir, "sdk", "index.ts")
   : join(import.meta.dir, "..", "..", "sdk", "src", "index.ts");
 
+/**
+ * How the engine starts Bun for a script (\`bun runner.js …\`): packages a script imports
+ * are fetched on first use when there's no node_modules for them.
+ */
+export const RUN_SCRIPT = [BUN, "--install=fallback", RUNNER];
+
 export const toPosix = (p: string) => p.split(sep).join("/");
 
 /** Resolve a workspace-relative path, refusing anything outside the workspace. */

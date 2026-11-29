@@ -1,4 +1,4 @@
-import type { AskRequest, ScriptMeta, ShowItem } from "yenae-script";
+import type { AskRequest, ScriptMeta, ShowItem } from "@yenae/script";
 
 /** Script process -> engine, over Bun IPC. */
 export type ToEngine =

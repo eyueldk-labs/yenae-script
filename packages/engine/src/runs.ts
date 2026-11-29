@@ -1,9 +1,9 @@
 import type { Subprocess } from "bun";
-import { BUN, RUNNER } from "./paths";
+import { RUN_SCRIPT } from "./paths";
 import type { RunEvent, RunSource, RunSummary, Store } from "./db";
 import type { ScriptInfo, Project } from "./scan";
 import type { ToEngine } from "./protocol";
-import type { AskRequest } from "yenae-script";
+import type { AskRequest } from "@yenae/script";
 import { ensureInstalled } from "./install";
 import { flushText, type Agent, type ParseState } from "./agents";
 
@@ -189,7 +189,7 @@ export class Runs {
     if (run.stopping) return this.finish(run, null, null);
 
     let doneTimer: Timer | undefined;
-    const proc = Bun.spawn([BUN, RUNNER, "run", script.path], {
+    const proc = Bun.spawn([...RUN_SCRIPT, "run", script.path], {
       cwd: project.dir,
       stdin: "ignore",
       stdout: "pipe",

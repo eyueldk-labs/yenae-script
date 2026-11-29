@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { coerceParams, defineScript, text, number, boolean, select } from "yenae-script";
+import { coerceParams, defineScript, text, number, boolean, select } from "@yenae/script";
 import { resolve } from "node:path";
 import { insideWorkspace, parseEvery } from "../src/paths";
 

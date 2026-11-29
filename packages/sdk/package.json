@@ -1,5 +1,5 @@
 {
-  "name": "yenae-script",
+  "name": "@yenae/script",
   "version": "0.1.0",
   "description": "Define Yenae Script scripts: params, prompts and results.",
   "type": "module",

@@ -1,4 +1,4 @@
-import { defineScript, text, folder, show } from "yenae-script";
+import { defineScript, text, folder, show } from "@yenae/script";
 import { extensionFiles, checkTarget, mirror } from "../lib/mirror";
 
 export default defineScript({

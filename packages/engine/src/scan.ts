@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
 import { join, relative, basename, dirname, extname } from "node:path";
-import type { ScriptMeta } from "yenae-script";
-import { BUN, RUNNER, toPosix } from "./paths";
+import type { ScriptMeta } from "@yenae/script";
+import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
 import { ensureInstalled } from "./install";
 
@@ -11,6 +11,11 @@ export interface Project {
   dir: string;
   name: string;
   scriptsDir: string;
+  /**
+   * A plain folder of single-file scripts (no package.json): its scripts are the files
+   * right in it, and what they import is fetched on first use.
+   */
+  loose?: boolean;
 }
 
 export interface ScriptInfo {
@@ -63,7 +68,46 @@ export function findProjects(workspace: string, depth = 3): Project[] {
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 
+const isScriptFile = (name: string) => SCRIPT_EXT.has(extname(name)) && !/\.(test|spec|d)\.[mc]?[tj]sx?$/.test(name) && !name.startsWith("_") && !name.startsWith(".");
+
+/**
+ * Plain folders holding single-file scripts: the scripts folder itself and folders under it
+ * that aren't packages (no package.json), skipping hidden ones, lib/ and node_modules.
+ */
+export function findLooseFolders(workspace: string, depth = 3): Project[] {
+  const out: Project[] = [];
+  const walk = (dir: string, d: number) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    if (dir !== workspace && entries.some((e) => e.isFile() && e.name === "package.json")) return;
+    if (entries.some((e) => e.isFile() && isScriptFile(e.name))) {
+      const id = toPosix(relative(workspace, dir)) || ".";
+      out.push({ id, dir, name: id === "." ? "" : basename(dir), scriptsDir: dir, loose: true });
+    }
+    if (d === 0) return;
+    for (const e of entries) {
+      if (e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_") && e.name !== "lib" && !SKIP_DIRS.has(e.name)) walk(join(dir, e.name), d - 1);
+    }
+  };
+  walk(workspace, depth);
+  return out;
+}
+
 export function findScriptFiles(project: Project): string[] {
+  if (project.loose) {
+    try {
+      return readdirSync(project.dir, { withFileTypes: true })
+        .filter((e) => e.isFile() && isScriptFile(e.name))
+        .map((e) => join(project.dir, e.name))
+        .sort();
+    } catch {
+      return [];
+    }
+  }
   const out: string[] = [];
   const walk = (dir: string) => {
     let entries;
@@ -93,7 +137,7 @@ function titleFromFile(file: string) {
 }
 
 export async function describe(path: string, cwd: string, timeoutMs = 20_000): Promise<ScriptMeta | null> {
-  const proc = Bun.spawn([BUN, RUNNER, "describe", path], {
+  const proc = Bun.spawn([...RUN_SCRIPT, "describe", path], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -135,7 +179,7 @@ function limiter(n: number) {
 const limit = limiter(4);
 
 export async function scanWorkspace(workspace: string, store: Store): Promise<{ projects: Project[]; scripts: ScriptInfo[] }> {
-  const projects = findProjects(workspace);
+  const projects = [...findProjects(workspace), ...findLooseFolders(workspace)];
   const scripts: ScriptInfo[] = [];
   await Promise.all(
     projects.map(async (project) => {

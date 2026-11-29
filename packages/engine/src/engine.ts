@@ -10,7 +10,7 @@ import { openInEditor } from "./launch";
 import { agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery } from "./paths";
-import { splitMoves, splitPackages } from "./split";
+import { allMoves, packagesToFiles, splitPackages } from "./split";
 import type { RunSource, RunSummary } from "./db";
 import { normalizeLayout, type Layout } from "./layout";
 
@@ -43,6 +43,8 @@ export class Engine {
     private opts: { examples?: boolean } = {},
   ) {
     mkdirSync(dataDir, { recursive: true });
+    // Packages scripts import are downloaded into the app's own folder, not a global one.
+    process.env.BUN_INSTALL_CACHE_DIR = join(dataDir, "packages");
     this.settings = this.loadSettings(overrides);
     this.store = new Store(dataDir);
     this.runs = new Runs(this.store);
@@ -189,9 +191,12 @@ export class Engine {
   private openWorkspace() {
     mkdirSync(this.settings.workspace, { recursive: true });
     ensureWorkspace(this.settings.workspace, { url: this.mcpUrl, token: this.settings.token });
+    // Scripts import @yenae/script; the runner gives them this copy (no install needed).
+    process.env.YENAE_SDK = join(this.settings.workspace, ".yenae", "sdk", "index.ts");
     if (this.opts.examples !== false) seedExamples(this.settings.workspace);
     try {
       this.applyMoves(splitPackages(this.settings.workspace));
+      this.applyMoves(packagesToFiles(this.settings.workspace));
     } catch (e: any) {
       console.error(`Couldn't give each script its own package: ${e?.message ?? e}`);
     }
@@ -277,7 +282,7 @@ export class Engine {
     return {
       workspace: this.settings.workspace,
       mcpUrl: this.mcpUrl,
-      projects: this.projects.map(({ id, name }) => ({ id, name })),
+      projects: this.projects.filter((p) => !p.loose).map(({ id, name }) => ({ id, name })),
       scripts: this.scripts.map(({ path, ...s }) => s),
       // Each schedule carries its last run, so a failing one can't hide behind its interval.
       schedules: this.store.schedules().map((s) => ({ ...s, last: this.lastRun(s.lastRunId) })),
@@ -291,7 +296,7 @@ export class Engine {
       harnesses: detectAgents(),
       startup: this.startupScripts(),
       // Scripts that moved to packages of their own, so the window can carry over what it remembers.
-      moved: splitMoves(this.settings.workspace),
+      moved: allMoves(this.settings.workspace),
       presets: this.presets(),
       platform: process.platform,
     };
@@ -432,7 +437,7 @@ ${isNew ? "It holds a placeholder: replace it with the real script." : "Change t
 Keep it minimal: do exactly what was asked, plus only what the task clearly can't do without. No extra features, options or settings that weren't asked for.
 People want to run it right away, without setting anything up. Only add a form field for something that truly differs from run to run (like which folder), and give every field a sensible default so Run works straight away. Pick good values yourself instead of asking for them.
 ${isNew ? "" : "Don't add new form fields or features unless the change asks for them.\n"}Give it a clear name, a one-line description in plain words, an icon, and plain labels on its fields (with units, like "Older than (days)").
-When it's written, if you have the yenae-script MCP tools (run_script, get_run), use them to run it once and check it works; fix it if not. If it needs an npm package, add it with \`bun add\` in the script's package folder.
+When it's written, if you have the yenae-script MCP tools (run_script, get_run), use them to run it once and check it works; fix it if not. If it needs an npm package, just import it, with a version when it matters (\`import { z } from "zod@4"\`): it's fetched on first run. Don't run bun add or create a package.json.
 You are running in the background and nobody can approve requests, so use only the tools you already have: reading and editing files, bun, and the yenae-script tools.
 Don't ask the person questions: make sensible choices yourself and mention them at the end. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}"); it waits for their answer.
 The person using this app may not be technical. Finish with one or two plain sentences saying what the script does now.

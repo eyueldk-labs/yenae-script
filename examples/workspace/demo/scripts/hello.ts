@@ -1,4 +1,4 @@
-import { defineScript, text, number, boolean, select, ask, show } from "yenae-script";
+import { defineScript, text, number, boolean, select, ask, show } from "@yenae/script";
 
 export default defineScript({
   name: "Hello",

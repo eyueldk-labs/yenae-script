@@ -117,13 +117,10 @@ export function NewScriptDialog({
 }) {
   const [name, setName] = useState("");
   const [what, setWhat] = useState("");
-  // Each new script gets its own package by default ("" here); it can join an existing one.
-  const [project, setProject] = useState("");
   const [file, setFile] = useState("");
   const [harness, setHarness] = useState(preferredHarness(state.harnesses)?.id ?? "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const creatingProject = project === "";
   const agent = state.harnesses.find((h) => h.id === harness);
   // The file name follows the name unless the user typed one under "More options".
   const fileName = file.trim() || name.trim();
@@ -132,16 +129,9 @@ export function NewScriptDialog({
     setBusy(true);
     setErr(null);
     try {
-      let p = project;
-      if (creatingProject) {
-        // Named after the script; a number is added if that package already exists.
-        const base = fileName.toLowerCase().replace(/\.[^.]+$/, "").replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "my-script";
-        let slug = base;
-        for (let n = 2; state.projects.some((x) => x.id === slug); n++) slug = `${base}-${n}`;
-        p = (await api.newProject(slug)).id;
-      }
       if (agent) store.setHarness(agent.id);
-      const { id, run } = await api.newScript(p, fileName, what, agent?.id);
+      // One file in the scripts folder; packages it imports are fetched on first run.
+      const { id, run } = await api.newScript("", fileName, what, agent?.id);
       onCreated(id, !!run);
     } catch (e: any) {
       setErr(e.message);
@@ -193,20 +183,6 @@ export function NewScriptDialog({
                   ))}
                   <option value="">Nobody (I'll write it myself)</option>
                 </select>
-              </div>
-            )}
-            {state.projects.length > 0 && (
-              <div className="field">
-                <label htmlFor="ns-project">Package</label>
-                <select id="ns-project" value={project} onChange={(e) => setProject(e.target.value)}>
-                  <option value="">Its own package</option>
-                  {state.projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.id}
-                    </option>
-                  ))}
-                </select>
-                <div className="hint">A package is a folder in your scripts folder. Scripts in one package share the npm packages they use.</div>
               </div>
             )}
             <div className="field">

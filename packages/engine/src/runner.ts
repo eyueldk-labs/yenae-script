@@ -5,8 +5,10 @@
  * metadata (describe) or calls its `run` (run). Messages to the engine go over
  * Bun's IPC channel, so the script's stdout and stderr stay plain output.
  *
- * The SDK is found by symbols, not imports: the script's copy of `yenae-script`
- * lives in its project's node_modules, not next to this file.
+ * A script imports the SDK as \`@yenae/script\` (or the older \`yenae-script\`), which
+ * needs no install: a plugin hands it the app's copy (YENAE_SDK). Other packages a
+ * script imports are fetched by Bun on first use (\`--install=fallback\`), so a script
+ * is one file with no package.json or node_modules.
  */
 import { pathToFileURL } from "node:url";
 import type { ToEngine, ToRunner } from "./protocol";
@@ -16,6 +18,16 @@ const DEFINITION = Symbol.for("yenae-script.definition");
 const HOST = Symbol.for("yenae-script.host");
 
 const [mode, scriptPath] = process.argv.slice(2);
+
+if (process.env.YENAE_SDK) {
+  const sdk = JSON.stringify(process.env.YENAE_SDK);
+  Bun.plugin({
+    name: "yenae-script-sdk",
+    setup(build) {
+      for (const name of ["@yenae/script", "yenae-script"]) build.module(name, () => ({ contents: `export * from ${sdk};`, loader: "ts" }));
+    },
+  });
+}
 const channel = (process as any).channel as { ref(): void; unref(): void } | undefined;
 
 function send(msg: ToEngine) {

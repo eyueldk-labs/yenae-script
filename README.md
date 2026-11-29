@@ -4,23 +4,21 @@ A small desktop app for your own TypeScript scripts. Pick a script, fill in its 
 
 ## How scripts are organised
 
-Your scripts folder (default `~/yenae-scripts`, changeable in Settings) holds packages. Each package is one npm package; every script gets a package of its own:
+Your scripts folder (default `~/yenae-scripts`, changeable in Settings) holds scripts, one file each. There is no package.json or node_modules: `@yenae/script` comes from the app (a Bun plugin in the runner), and other packages a script imports are fetched by Bun the first time it runs (`--install=fallback`), into the app's data folder. Pin versions in the import: `import { z } from "zod@4"`.
 
 ```
 yenae-scripts/
-  chrome-tools/
-    package.json        # npm packages for this package's scripts
-    scripts/
-      update-extension.ts
-    lib/mirror.ts       # shared code, not listed
+  resize-images.ts      # one script
+  reports/weekly.ts     # sub-folders are fine
+  lib/helpers.ts        # shared code, not listed
   AGENTS.md             # conventions, read by agents
   .mcp.json             # points agents at the app's MCP server
 ```
 
-Every `.ts` file under a package's `scripts/` is a script. When `package.json` changes, the app runs `bun install` for that package.
+Older scripts may still live in packages (a folder with `package.json` and `scripts/`); those keep working, and the app runs `bun install` for them. On first start, packages that are just one script with plain dependencies are turned into single files (their versions go into the imports).
 
 ```ts
-import { defineScript, text, folder, ask, show } from "yenae-script";
+import { defineScript, text, folder, ask, show } from "@yenae/script";
 
 export default defineScript({
   name: "Update unpacked extension",
@@ -38,7 +36,7 @@ A file without `defineScript` runs top to bottom with no form. Groups and order 
 
 ## Agents
 
-- **MCP:** the app serves MCP at `http://127.0.0.1:47321/mcp` (token in `.mcp.json`). Settings → **Use with your AI apps** connects Claude Code, Claude Desktop, Codex, Gemini CLI, Cursor, VS Code (Copilot) and OpenCode in one click, or shows the steps (`packages/engine/src/ai-clients.ts`). Claude Desktop goes through `.yenae/mcp-bridge.js`, run by the bundled Bun. Tools: `guide`, `list_scripts`, `read_file`, `write_file`, `create_package`, `run_script`, `answer_question`, `get_run`, `stop_run`, `list_runs`, `set_schedule`.
+- **MCP:** the app serves MCP at `http://127.0.0.1:47321/mcp` (token in `.mcp.json`). Settings → **Use with your AI apps** connects Claude Code, Claude Desktop, Codex, Gemini CLI, Cursor, VS Code (Copilot) and OpenCode in one click, or shows the steps (`packages/engine/src/ai-clients.ts`). Claude Desktop goes through `.yenae/mcp-bridge.js`, run by the bundled Bun. Tools: `guide`, `list_scripts`, `read_file`, `write_file`, `run_script`, `answer_question`, `get_run`, `stop_run`, `list_runs`, `set_schedule`.
 - **Agents:** New script, "Change what it does…" and "Ask Claude to fix it" run the person's own coding agent (Claude Code, Codex, Gemini CLI or OpenCode, whichever is installed) headless in the scripts folder: no terminal window. Its steps and summary stream into the script's panel as a run, Stop ends it, and History keeps it (`packages/engine/src/agents.ts`). Yenae Script has no agent of its own.
 
 ## Layout

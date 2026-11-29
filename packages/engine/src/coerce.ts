@@ -1,1 +1,1 @@
-export { coerceParams as coerce } from "yenae-script";
+export { coerceParams as coerce } from "@yenae/script";

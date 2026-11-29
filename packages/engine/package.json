@@ -2,5 +2,5 @@
   "name": "@yenae-script/engine",
   "private": true,
   "type": "module",
-  "dependencies": { "yenae-script": "workspace:*" }
+  "dependencies": { "@yenae/script": "workspace:*" }
 }

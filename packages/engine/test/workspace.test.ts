@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { seedExamples } from "../src/workspace";
-import { splitMoves, splitPackages } from "../src/split";
+import { allMoves, packagesToFiles, splitPackages } from "../src/split";
 
 const dirs: string[] = [];
 const fresh = () => {
@@ -22,13 +22,13 @@ afterAll(() => {
 test("a new scripts folder gets the examples once", () => {
   const ws = fresh();
   seedExamples(ws);
-  // Each in a package of its own.
-  expect(existsSync(join(ws, "say-hello/scripts/say-hello.ts"))).toBe(true);
-  expect(existsSync(join(ws, "biggest-files/scripts/biggest-files.ts"))).toBe(true);
+  // Each one file in the scripts folder.
+  expect(existsSync(join(ws, "say-hello.ts"))).toBe(true);
+  expect(existsSync(join(ws, "biggest-files.ts"))).toBe(true);
   // Deleted examples stay deleted.
-  rmSync(join(ws, "say-hello"), { recursive: true });
+  rmSync(join(ws, "say-hello.ts"));
   seedExamples(ws);
-  expect(existsSync(join(ws, "say-hello"))).toBe(false);
+  expect(existsSync(join(ws, "say-hello.ts"))).toBe(false);
 });
 
 test("a package with several scripts becomes one package per script, once", () => {
@@ -61,5 +61,32 @@ test("a package with several scripts becomes one package per script, once", () =
   expect(existsSync(join(ws, "solo/scripts/only.ts"))).toBe(true);
   // Only once.
   expect(splitPackages(ws)).toEqual({});
-  expect(splitMoves(ws)["tools/scripts/a.ts"]).toBe("a/scripts/a.ts");
+  expect(allMoves(ws)["tools/scripts/a.ts"]).toBe("a/scripts/a.ts");
+});
+
+test("a package that is just one script becomes one file, with its versions in the imports", () => {
+  const ws = fresh();
+  const mk = (pkg: string, deps: Record<string, string>, files: Record<string, string>) => {
+    mkdirSync(join(ws, pkg), { recursive: true });
+    writeFileSync(join(ws, pkg, "package.json"), JSON.stringify({ name: pkg, dependencies: { "yenae-script": "file:../.yenae/sdk", ...deps } }));
+    for (const [f, body] of Object.entries(files)) {
+      mkdirSync(join(ws, pkg, f, ".."), { recursive: true });
+      writeFileSync(join(ws, pkg, f), body);
+    }
+  };
+  mk("mail", { zod: "^4.1.0", "@scope/x": "1.2.3" }, { "scripts/mail.ts": 'import { defineScript } from "yenae-script";\nimport { z } from "zod";\nimport x from \'@scope/x\';\nconst y = await import("zod");' });
+  mk("shared", {}, { "scripts/shared.ts": "", "lib/util.ts": "" });
+  mk("deep", { lodash: "^4" }, { "scripts/deep.ts": 'import fp from "lodash/fp";' });
+
+  const moved = packagesToFiles(ws);
+  expect(moved).toEqual({ "mail/scripts/mail.ts": "mail.ts" });
+  expect(readFileSync(join(ws, "mail.ts"), "utf8")).toBe(
+    'import { defineScript } from "@yenae/script";\nimport { z } from "zod@^4.1.0";\nimport x from \'@scope/x@1.2.3\';\nconst y = await import("zod@^4.1.0");',
+  );
+  expect(existsSync(join(ws, "mail"))).toBe(false);
+  expect(existsSync(join(ws, ".yenae/before-single/mail/scripts/mail.ts"))).toBe(true);
+  // Shared code, or a package sub-path, keeps it a package.
+  expect(existsSync(join(ws, "shared/scripts/shared.ts"))).toBe(true);
+  expect(existsSync(join(ws, "deep/scripts/deep.ts"))).toBe(true);
+  expect(packagesToFiles(ws)).toEqual({});
 });

@@ -17,7 +17,7 @@ beforeAll(async () => {
   mkdirSync(join(ws, "p/scripts/sub"), { recursive: true });
   writeFileSync(
     join(ws, "p/scripts/ask.ts"),
-    `import { defineScript, number, ask, show } from "yenae-script";
+    `import { defineScript, number, ask, show } from "@yenae/script";
 export default defineScript({
   name: "Ask", icon: "message", params: { n: number().default(2) },
   async run({ n }) {
@@ -29,7 +29,7 @@ export default defineScript({
 });`,
   );
   writeFileSync(join(ws, "p/scripts/sub/plain.ts"), `// Says hi\nconsole.log("hi from plain");`);
-  writeFileSync(join(ws, "p/scripts/broken.ts"), `import { defineScript } from "yenae-script";\nimport "does-not-exist";\nexport default defineScript({ name: "B", run() {} });`);
+  writeFileSync(join(ws, "p/scripts/broken.ts"), `import { defineScript } from "@yenae/script";\nimport "does-not-exist";\nexport default defineScript({ name: "B", run() {} });`);
   await engine.rescan();
 }, 60_000);
 
@@ -194,7 +194,7 @@ test("startup scripts run once after the computer starts, not after an app resta
 test("a secret value reaches the script but is never kept in its history", async () => {
   writeFileSync(
     join(dir, "ws", "p/scripts/key.ts"),
-    `import { defineScript, secret } from "yenae-script";
+    `import { defineScript, secret } from "@yenae/script";
 export default defineScript({ name: "Key", params: { key: secret() }, run({ key }) { return "got " + key.length; } });`,
   );
   await engine.rescan();
@@ -234,7 +234,7 @@ test("presets are kept per script, named once each", () => {
   expect(engine.state().presets["p/scripts/ask.ts"]).toBeUndefined();
 });
 
-test("splitting packages carries a script's history, schedule, group and presets along", async () => {
+test("old packages become single files, and history, schedule, group and presets follow", async () => {
   const root = mkdtempSync(join(tmpdir(), "yenae-split-"));
   const ws = join(root, "ws");
   const data = join(root, "data");
@@ -255,11 +255,23 @@ test("splitting packages carries a script's history, schedule, group and presets
   e.start();
   await e.scanning;
   const st = e.state();
-  expect(st.scripts.map((s) => s.id).sort()).toEqual(["a/scripts/a.ts", "b/scripts/b.ts"]);
-  expect(e.store.listRuns("a/scripts/a.ts", 10).map((r) => r.id)).toEqual(["r1"]);
-  expect(st.schedules.map((s) => s.script)).toEqual(["a/scripts/a.ts"]);
-  expect(st.layout.items.find((i) => i.type === "folder")).toEqual({ type: "folder", id: "g", name: "Daily", scripts: ["a/scripts/a.ts"] });
-  expect(Object.keys(st.presets)).toEqual(["a/scripts/a.ts"]);
-  expect(st.moved["tools/scripts/a.ts"]).toBe("a/scripts/a.ts");
+  expect(st.scripts.map((s) => s.id).sort()).toEqual(["a.ts", "b.ts"]);
+  expect(e.store.listRuns("a.ts", 10).map((r) => r.id)).toEqual(["r1"]);
+  expect(st.schedules.map((s) => s.script)).toEqual(["a.ts"]);
+  expect(st.layout.items.find((i) => i.type === "folder")).toEqual({ type: "folder", id: "g", name: "Daily", scripts: ["a.ts"] });
+  expect(Object.keys(st.presets)).toEqual(["a.ts"]);
+  expect(st.moved["tools/scripts/a.ts"]).toBe("a.ts");
   e.stop();
+}, 30_000);
+
+test("a single file in the scripts folder is a script, with @yenae/script and no install", async () => {
+  const ws = join(dir, "ws");
+  writeFileSync(join(ws, "solo.ts"), `import { defineScript, text } from "@yenae/script";\nexport default defineScript({ name: "Solo", params: { who: text().default("you") }, run: ({ who }) => "hi " + who });`);
+  await engine.rescan();
+  const s = engine.script("solo.ts");
+  expect(s.name).toBe("Solo");
+  expect(s.error).toBeUndefined();
+  const run = engine.run("solo.ts", { who: "Ann" }, "manual");
+  expect((await engine.runs.whenDone(run.id)).status).toBe("ok");
+  expect(JSON.stringify(engine.runs.get(run.id)!.events)).toContain("hi Ann");
 }, 30_000);

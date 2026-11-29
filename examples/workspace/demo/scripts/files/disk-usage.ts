@@ -1,7 +1,7 @@
 // Lists the biggest files in a folder you pick.
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { ask, show } from "yenae-script";
+import { ask, show } from "@yenae/script";
 
 const dir = await ask.folder("Folder to measure");
 const rows = readdirSync(dir)

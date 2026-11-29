@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import { findProjects, findScriptFiles } from "./scan";
 import { slugify } from "./workspace";
@@ -64,11 +64,73 @@ export function splitPackages(workspace: string): Record<string, string> {
   return moved;
 }
 
-/** Old script id -> new, from the split (empty before it, or if nothing moved). */
-export function splitMoves(workspace: string): Record<string, string> {
-  try {
-    return JSON.parse(readFileSync(join(workspace, ".yenae", "split-packages.json"), "utf8")).moved ?? {};
-  } catch {
-    return {};
+
+const PACKAGE_FILES = new Set(["package.json", "tsconfig.json", "bun.lock", "bun.lockb", "package-lock.json", "node_modules", ".gitignore", "scripts"]);
+
+/**
+ * Turns packages that are just one script into a single file in the scripts folder, once:
+ * the file imports @yenae/script, and its packages by version ("zod@^4.1.0"), so no
+ * package.json or node_modules is needed. Packages with shared code, data or anything else
+ * stay as they are. The old folder is kept in .yenae/before-single/. Returns old id -> new id.
+ */
+export function packagesToFiles(workspace: string): Record<string, string> {
+  const marker = join(workspace, ".yenae", "single-files.json");
+  if (existsSync(marker)) return {};
+  const moved: Record<string, string> = {};
+  for (const project of findProjects(workspace)) {
+    const files = findScriptFiles(project);
+    if (files.length !== 1) continue;
+    const file = files[0]!;
+    try {
+      if (readdirSync(project.dir).some((n) => !PACKAGE_FILES.has(n))) continue;
+      if (toPosix(relative(project.dir, project.scriptsDir)) !== "scripts") continue;
+      // Nothing in scripts/ but the script (and the folders leading to it).
+      const inScripts = readdirSync(project.scriptsDir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+      if (inScripts.length !== 1) continue;
+      const pkg = JSON.parse(readFileSync(join(project.dir, "package.json"), "utf8"));
+      const deps: Record<string, string> = { ...pkg.dependencies };
+      delete deps["yenae-script"];
+      delete deps["@yenae/script"];
+      if (Object.values(deps).some((v) => typeof v !== "string" || /^(file|link|workspace|git|github|https?):/.test(v))) continue;
+      let source = readFileSync(file, "utf8");
+      // A package's sub-path ("lodash/fp") can't carry a version: keep those as packages.
+      if (Object.keys(deps).some((d) => new RegExp(`["']${d.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/`).test(source))) continue;
+      source = source.replace(/(["'])yenae-script\1/g, '"@yenae/script"');
+      for (const [d, v] of Object.entries(deps)) {
+        const name = d.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+        source = source.replace(new RegExp(`(from\\s+|import\\s*\\(\\s*|require\\s*\\(\\s*|import\\s+)(["'])${name}\\2`, "g"), (_m, pre, q) => `${pre}${q}${d}@${v}${q}`);
+      }
+      const base = slugify(basename(project.dir)) || slugify(basename(file, extname(file))) || "script";
+      let name = `${base}${extname(file)}`;
+      for (let n = 2; existsSync(join(workspace, name)); n++) name = `${base}-${n}${extname(file)}`;
+      writeFileSync(join(workspace, name), source);
+      const aside = join(workspace, ".yenae", "before-single", toPosix(relative(workspace, project.dir)).replace(/\//g, "__"));
+      mkdirSync(dirname(aside), { recursive: true });
+      try {
+        renameSync(project.dir, existsSync(aside) ? `${aside}-${Date.now()}` : aside);
+      } catch {
+        rmSync(file, { force: true }); // a file is held open: at least it won't show twice
+      }
+      moved[toPosix(relative(workspace, file))] = name;
+    } catch {}
   }
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, JSON.stringify({ at: new Date().toISOString(), moved }, null, 2) + "\n");
+  return moved;
+}
+
+/** Every script move so far (split, then single files), oldest id -> where it is now. */
+export function allMoves(workspace: string): Record<string, string> {
+  const read = (f: string): Record<string, string> => {
+    try {
+      return JSON.parse(readFileSync(join(workspace, ".yenae", f), "utf8")).moved ?? {};
+    } catch {
+      return {};
+    }
+  };
+  const split = read("split-packages.json");
+  const single = read("single-files.json");
+  const out: Record<string, string> = { ...single };
+  for (const [from, to] of Object.entries(split)) out[from] = single[to] ?? to;
+  return out;
 }
