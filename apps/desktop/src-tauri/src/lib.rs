@@ -183,26 +183,42 @@ pub(crate) async fn start_engine_supervised(app: AppHandle) {
 }
 
 /// Stops engines this app started earlier that are still running (they hold its port).
+/// Engines are recognised by the data folder they were given, wherever they were installed.
 fn kill_stale_engines(app: &AppHandle) {
-    // Engines are recognised by the data folder they were given, wherever they were installed.
     let Ok(data) = app.path().app_data_dir() else { return };
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let ps = format!(
-            "Get-CimInstance Win32_Process -Filter \"Name='bun.exe'\" | Where-Object {{ $_.CommandLine -like '*main.js*--data*' -and $_.CommandLine.Contains('{}') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force }}",
-            data.display().to_string().replace('\'', "''")
-        );
-        let _ = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps])
-            .creation_flags(0x08000000) // no console window
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = std::process::Command::new("pkill").args(["-f", &format!("main.js --data {}", data.display())]).status();
+    let data = data.to_string_lossy().to_string();
+    let sys = processes();
+    for (pid, p) in sys.processes() {
+        let cmd: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
+        let is_engine = cmd.iter().any(|a| a.ends_with("main.js")) && cmd.windows(2).any(|w| w[0] == "--data" && w[1] == data);
+        if is_engine {
+            kill_tree(&sys, *pid);
+        }
     }
     std::thread::sleep(Duration::from_millis(500));
+}
+
+fn processes() -> sysinfo::System {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
+    sys
+}
+
+/// Ends a process and everything it started (scripts the engine was running).
+fn kill_tree(sys: &sysinfo::System, root: sysinfo::Pid) {
+    let mut all = vec![root];
+    let mut i = 0;
+    while i < all.len() {
+        let parent = all[i];
+        all.extend(sys.processes().iter().filter(|(_, p)| p.parent() == Some(parent)).map(|(pid, _)| *pid));
+        i += 1;
+    }
+    for pid in all.iter().rev() {
+        if let Some(p) = sys.process(*pid) {
+            p.kill();
+        }
+    }
 }
 
 /// Keeps the engine's last lines in memory and appends them to engine.log in the app's data folder.
@@ -394,10 +410,7 @@ pub(crate) fn stop_engine(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(50));
     }
     if !exited.load(Ordering::SeqCst) {
-        #[cfg(windows)]
-        let _ = std::process::Command::new("taskkill").args(["/PID", &pid.to_string(), "/T", "/F"]).status();
-        #[cfg(not(windows))]
-        let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+        kill_tree(&processes(), sysinfo::Pid::from_u32(pid));
         std::thread::sleep(Duration::from_millis(300));
     }
 }
@@ -418,6 +431,7 @@ pub fn run() {
     tauri::Builder::default()
         // A second launch focuses the running app instead of starting another engine.
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
@@ -514,4 +528,29 @@ pub fn run() {
         })
         .run(context)
         .expect("error while running Yenae Script");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kill_tree_ends_a_process_and_what_it_started() {
+        let (shell, flag, script) = if cfg!(windows) {
+            ("cmd", "/C", "start /B ping -n 60 127.0.0.1 >NUL & ping -n 60 127.0.0.1 >NUL")
+        } else {
+            ("sh", "-c", "sleep 60 & sleep 60")
+        };
+        let mut child = std::process::Command::new(shell).args([flag, script]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let root = sysinfo::Pid::from_u32(child.id());
+        let sys = processes();
+        let kids: Vec<_> = sys.processes().iter().filter(|(_, p)| p.parent() == Some(root)).map(|(pid, _)| *pid).collect();
+        assert!(!kids.is_empty(), "the shell started something");
+        kill_tree(&sys, root);
+        let _ = child.wait();
+        std::thread::sleep(Duration::from_millis(300));
+        let after = processes();
+        assert!(kids.iter().all(|k| after.process(*k).map_or(true, |p| p.status() == sysinfo::ProcessStatus::Zombie)), "its children are gone");
+    }
 }

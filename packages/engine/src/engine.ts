@@ -6,7 +6,7 @@ import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
 import { scanWorkspace, type Project, type ScriptInfo } from "./scan";
 import { ensureWorkspace, createProject, createScript, seedExamples } from "./workspace";
-import { openInEditor, revealPath } from "./launch";
+import { openInEditor } from "./launch";
 import { agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery } from "./paths";
@@ -458,14 +458,16 @@ The person using this app may not be technical. Finish with one or two plain sen
     return { url: this.mcpUrl, token: this.settings.token, bun: process.execPath, workspace: this.settings.workspace };
   }
 
+  /** Opens the script in a code editor if there is one; its full path either way. */
   open(scriptId: string) {
-    openInEditor(this.settings.workspace, insideWorkspace(this.settings.workspace, scriptId));
+    const path = this.scriptPath(scriptId);
+    return { path, editor: openInEditor(this.settings.workspace, path) };
   }
 
-  /** Shows the script's file in Explorer (or the system's file manager). */
-  reveal(scriptId: string) {
+  /** Where a script's file is on disk, in the system's own form (for "Show in folder"). */
+  scriptPath(scriptId: string) {
     this.script(scriptId);
-    revealPath(insideWorkspace(this.settings.workspace, scriptId));
+    return insideWorkspace(this.settings.workspace, scriptId);
   }
 }
 

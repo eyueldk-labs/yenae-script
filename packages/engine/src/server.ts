@@ -125,11 +125,9 @@ export function serve(engine: Engine) {
           case "/api/edit-with":
             return json(req, { run: engine.editWith(body.script, body.harness, body.instructions ?? "") });
           case "/api/open":
-            engine.open(body.script);
-            return json(req, { ok: true });
-          case "/api/reveal":
-            engine.reveal(body.script);
-            return json(req, { ok: true });
+            return json(req, engine.open(body.script));
+          case "/api/script/path":
+            return json(req, { path: engine.scriptPath(body.script) });
           default:
             return json(req, { error: "Not found" }, 404);
         }

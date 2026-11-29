@@ -204,8 +204,16 @@ export class Api {
   writeSource = (script: string, text: string) => this.req<{ error: string | null }>("/api/script/source", { script, text });
   aiClients = () => this.req<import("./AiConnect").AiClient[]>("/api/ai");
   connectAi = (id: string) => this.req<import("./AiConnect").AiClient[]>("/api/ai/connect", { id });
-  open = (script: string) => this.req("/api/open", { script });
-  reveal = (script: string) => this.req("/api/reveal", { script });
+  /** In VS Code or Cursor if installed, else the system's default app for .ts files. */
+  open = async (script: string) => {
+    const r = await this.req<{ path: string; editor: boolean }>("/api/open", { script });
+    if (!r.editor && isTauri()) await (await import("@tauri-apps/plugin-opener")).openPath(r.path);
+  };
+  /** Shows the script's file, selected, in Explorer (Finder, or the Linux file manager). */
+  reveal = async (script: string) => {
+    const { path } = await this.req<{ path: string }>("/api/script/path", { script });
+    if (isTauri()) await (await import("@tauri-apps/plugin-opener")).revealItemInDir(path);
+  };
   savePresets = (script: string, presets: Preset[]) => this.req<{ presets: Preset[] }>("/api/presets", { script, presets });
   setStartup = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/startup", { script, on, params });
 
