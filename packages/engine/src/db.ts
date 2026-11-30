@@ -69,12 +69,13 @@ export class Store {
   }
 
   finishRun(r: RunSummary, events: RunEvent[]) {
-    this.db.run("UPDATE runs SET status = ?, exit_code = ?, error = ?, ended_at = ?, events = ? WHERE id = ?", [
+    this.db.run("UPDATE runs SET status = ?, exit_code = ?, error = ?, ended_at = ?, events = ?, params = ? WHERE id = ?", [
       r.status,
       r.exitCode,
       r.error,
       r.endedAt,
       JSON.stringify(events),
+      JSON.stringify(r.params),
       r.id,
     ]);
   }

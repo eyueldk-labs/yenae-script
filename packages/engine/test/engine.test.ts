@@ -286,3 +286,31 @@ test("old layouts are reported, and moves.json carries history, schedule, group 
   expect(require("node:fs").existsSync(join(ws, ".yenae/moves.json"))).toBe(false);
   e2.stop();
 }, 60_000);
+
+test.skipIf(process.platform === "win32")("the app chat runs the agent in the scripts folder and continues its session", async () => {
+  const bin = mkdtempSync(join(tmpdir(), "yenae-fake-claude-"));
+  const log = join(bin, "calls.log");
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\ncat > /dev/null\necho '{"type":"system","subtype":"init","session_id":"sess-1"}'\necho '{"type":"assistant","message":{"content":[{"type":"text","text":"Done: 3 scripts."}]}}'\necho '{"type":"result","subtype":"success","is_error":false,"result":"Done: 3 scripts.","session_id":"sess-1"}'\n`,
+  );
+  require("node:fs").chmodSync(join(bin, "claude"), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  try {
+    const first = engine.chat("claude", "How many scripts do I have?");
+    expect((await engine.runs.whenDone(first.run)).status).toBe("ok");
+    const second = engine.chat("claude", "Run the first one", first.conversation);
+    expect((await engine.runs.whenDone(second.run)).status).toBe("ok");
+    const calls = (await Bun.file(log).text()).trim().split("\n");
+    expect(calls[0]).not.toContain("--resume");
+    expect(calls[1]).toContain("--resume sess-1");
+    expect(calls[1]).toContain("--mcp-config");
+    const chats = engine.chats();
+    expect(chats.slice(0, 2).map((r) => r.params.task)).toEqual(["Run the first one", "How many scripts do I have?"]);
+    expect(chats[0]!.params.conversation).toBe(first.conversation);
+    expect(engine.runs.get(second.run)!.events.some((e: any) => e.t === "show" && e.item.markdown === "Done: 3 scripts.")).toBe(true);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+}, 30_000);

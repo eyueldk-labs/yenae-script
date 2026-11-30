@@ -97,6 +97,11 @@ export function serve(engine: Engine) {
           case "/api/run/answer":
             engine.runs.answer(body.run, body.id, body.value);
             return json(req, { ok: true });
+          case "/api/chat":
+            if (req.method === "POST") return json(req, engine.chat(body.harness, String(body.message ?? ""), body.conversation || undefined));
+            return json(req, engine.chats());
+          case "/api/update-scripts":
+            return json(req, engine.updateScripts(body.harness));
           case "/api/presets":
             return json(req, { presets: engine.setPresets(body.script, body.presets) });
           case "/api/startup":

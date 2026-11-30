@@ -49,7 +49,7 @@ export function useRunFeedback(state: State | null, runs: Record<string, RunDeta
   // Failures and successes seen only from the tray; cleared when the window comes to front.
   const [unseenFailed, setUnseenFailed] = useState(0);
   const [justDone, setJustDone] = useState(false);
-  const name = (id: string) => state?.scripts.find((s) => s.id === id)?.name ?? "A script";
+  const name = (id: string) => (id === "@chat" ? "The assistant" : (state?.scripts.find((s) => s.id === id)?.name ?? "A script"));
 
   useEffect(() => {
     const prev = before.current;

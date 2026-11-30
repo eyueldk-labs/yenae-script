@@ -15,7 +15,9 @@ export interface Agent {
   short: string;
   bin: string;
   /** Command-line arguments; `task` is a short instruction pointing at the task file. */
-  args(task: string, ctx: { workspace: string; mcpConfig: string }): string[];
+  args(task: string, ctx: { workspace: string; mcpConfig: string; resume?: string }): string[];
+  /** Continues an earlier session itself (else a chat sends a recap). */
+  resumes?: boolean;
   /** Whether the full prompt goes in on stdin (more robust than an argument). */
   stdin?: boolean;
   /** Turns one line of the agent's output into run events. */
@@ -40,6 +42,8 @@ export interface ParseState {
   result?: { ok: boolean; text: string };
   /** Tool calls waiting for their result: id -> tool name. */
   tools?: Record<string, string>;
+  /** The agent's session id, to resume the conversation later. */
+  session?: string;
 }
 
 const now = () => Date.now();
@@ -99,6 +103,7 @@ function parseClaude(line: string, st: ParseState): RunEvent[] {
     return [];
   }
   const out: RunEvent[] = [];
+  if (typeof d.session_id === "string") st.session = d.session_id;
   if (d.type === "assistant") {
     for (const c of d.message?.content ?? []) {
       if (c.type === "text" && c.text?.trim()) {
@@ -225,7 +230,9 @@ export const AGENTS: Agent[] = [
     short: "Claude",
     bin: "claude",
     stdin: true,
-    args: (_task, { mcpConfig }) => [
+    resumes: true,
+    args: (_task, { mcpConfig, resume }) => [
+      ...(resume ? ["--resume", resume] : []),
       "-p",
       "--output-format",
       "stream-json",
@@ -277,23 +284,23 @@ export const AGENTS: Agent[] = [
 ];
 
 export function detectAgents() {
-  return AGENTS.filter((a) => Bun.which(a.bin)).map(({ id, name, short }) => ({ id, name, short }));
+  return AGENTS.filter((a) => Bun.which(a.bin, { PATH: process.env.PATH })).map(({ id, name, short }) => ({ id, name, short }));
 }
 
 /**
  * Writes the task to `.yenae/tasks/` (so it never has to survive shell quoting) and returns
  * the command to run, the text for stdin, and the short instruction.
  */
-export function agentCommand(agentId: string, workspace: string, prompt: string) {
+export function agentCommand(agentId: string, workspace: string, prompt: string, resume?: string) {
   const a = AGENTS.find((x) => x.id === agentId);
-  const bin = a && Bun.which(a.bin);
+  const bin = a && Bun.which(a.bin, { PATH: process.env.PATH });
   if (!a || !bin) throw new Error(`${a?.name ?? agentId} isn't installed, or isn't on this computer's PATH.`);
   const dir = join(workspace, ".yenae", "tasks");
   mkdirSync(dir, { recursive: true });
   const name = `task-${new Date().toISOString().replace(/[:.]/g, "-")}.md`;
   writeFileSync(join(dir, name), prompt);
   const task = `Read .yenae/tasks/${name} and do what it asks.`;
-  const args = a.args(task, { workspace, mcpConfig: join(workspace, ".mcp.json") });
+  const args = a.args(task, { workspace, mcpConfig: join(workspace, ".mcp.json"), resume: a.resumes ? resume : undefined });
   // npm installs a .cmd shim on Windows, which only cmd.exe can start. The arguments are
   // plain words and flags (the task itself is in the file or on stdin), so this is safe.
   const argv = /\.(cmd|bat)$/i.test(bin) ? ["cmd.exe", "/d", "/c", bin, ...args] : [bin, ...args];

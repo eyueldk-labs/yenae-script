@@ -191,6 +191,11 @@ export class Api {
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });
   saveLayout = (layout: Layout) => this.req<Layout>("/api/layout", { layout });
   settings = (workspace: string) => this.req<State>("/api/settings", { workspace });
+  /** Sends a message to the app's chat (the agent, with the app's tools); continues `conversation`. */
+  chat = (harness: string, message: string, conversation?: string) =>
+    this.req<{ run: string; conversation: string }>("/api/chat", { harness, message, conversation });
+  /** Has the agent convert scripts in an older layout (in the chat). */
+  updateScripts = (harness: string) => this.req<{ run: string; conversation: string }>("/api/update-scripts", { harness });
   /** Creates a script (in a package of its own); with an agent, it starts writing it (`run` is that agent's run). */
   newScript = (name: string, description: string, harness?: string) =>
     this.req<{ id: string; run: string | null }>("/api/script", { name, description, harness });

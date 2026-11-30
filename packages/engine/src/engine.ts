@@ -19,6 +19,18 @@ export interface Settings {
   token: string;
 }
 
+/** The chat's runs are recorded under this id (it's no script). */
+export const CHAT = "@chat";
+
+/** The last thing an agent said in a run (its final message). */
+function lastSaid(events: { t: string; item?: any }[]) {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.t === "show" && e.item?.kind === "markdown") return String(e.item.markdown);
+  }
+  return "";
+}
+
 export interface Preset {
   name: string;
   values: Record<string, unknown>;
@@ -461,6 +473,70 @@ export class Engine {
     await this.rescan();
     const run = harness ? this.editWith(id, harness, description, true) : null;
     return { id, run };
+  }
+
+  /**
+   * The app's chat: one message to the person's agent, working in the scripts folder with the
+   * app's own tools (run, schedule, write scripts…). A conversation continues: the agent's own
+   * session when it can resume one, else a short recap of the earlier messages.
+   */
+  chat(harness: string, message: string, conversation?: string, title?: string) {
+    const text = message.trim();
+    if (!text) throw new Error("Say what you'd like done.");
+    const prev = conversation
+      ? this.store
+          .listRuns(CHAT, 200)
+          .filter((r) => r.params.conversation === conversation)
+          .reverse()
+      : [];
+    const session = [...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === prev[prev.length - 1]?.params.agent)?.params.session as string | undefined;
+    const runId = crypto.randomUUID();
+    const recap = prev.length
+      ? `\nEarlier in this conversation (most recent last):\n${prev
+          .slice(-6)
+          .map((r) => `- They asked: ${String(r.params.task).slice(0, 300)}\n  You answered: ${lastSaid(this.runs.get(r.id)?.events ?? []).slice(0, 400) || "(no reply)"}`)
+          .join("\n")}\n`
+      : "";
+    const prompt = `You are the assistant inside Yenae Script, an app that runs the person's small TypeScript scripts. You are working in their scripts folder. Read AGENTS.md there for how scripts are written (packages, defineScript).
+
+Do what they ask using the yenae-script tools (list_scripts, run_script, get_run, answer_question, stop_run, list_runs, set_schedule, read_file, write_file) and by editing files in the scripts folder. To change or add a script, edit its package's files (keep the package layout); add npm packages with \`bun add\` in the package folder.
+Keep scripts minimal: exactly what was asked, with sensible defaults and no extra settings.
+You are running in the background and nobody can approve requests, so use only the tools you already have. Don't ask questions: make sensible choices and say what you chose. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}").
+Answer briefly, in plain words: the person may not be technical.
+${session ? "" : recap}
+Their message:
+${text}
+`;
+    const { agent, argv, stdin } = agentCommand(harness, this.settings.workspace, prompt, session);
+    if (prev.some((r) => r.status === "running" || r.status === "waiting")) throw new Error("Wait for the reply before sending the next message.");
+    const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId });
+    this.runs.whenDone(run.id).then(() => this.rescan());
+    return { run: run.id, conversation: conversation ?? runId };
+  }
+
+  /** The chat's messages, newest first (each is one agent run). */
+  chats(limit = 100) {
+    return this.store.listRuns(CHAT, limit);
+  }
+
+  /**
+   * Converts scripts in an older layout to packages (in the chat), recording old -> new ids in
+   * .yenae/moves.json so their history and settings follow.
+   */
+  updateScripts(harness: string) {
+    const legacy = findLegacy(this.settings.workspace);
+    if (!legacy.length) throw new Error("Your scripts are already up to date.");
+    return this.chat(
+      harness,
+      `Convert my scripts to the package layout described in AGENTS.md. These are in an older layout:
+${legacy.map((l) => `- ${l}`).join("\n")}
+
+For each: make (or reuse) a package folder with package.json ("main": "src/index.ts", dependencies including "@yenae/script": "file:../.yenae/sdk" and any packages the script used), tsconfig.json, src/index.ts exporting the scripts, and the scripts under src/scripts/. Scripts that belong together may share a package. Keep each script's behaviour exactly the same; a script without defineScript becomes one (no form fields unless it needs them). Move shared code into src/lib/.
+Then write .yenae/moves.json: a JSON object mapping each old script id (its old path, as listed above, e.g. "week-number.ts" or "tools/scripts/a.ts") to its new id ("package" for a package's default export, "package#name" for a named one).
+Move the old files and folders into .yenae/before-packages/ (don't delete them). Run bun install in each new package. Finally, check with list_scripts that every script loads.`,
+      undefined,
+      "Update my scripts to the new layout",
+    );
   }
 
   /**

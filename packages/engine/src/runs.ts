@@ -57,11 +57,20 @@ export class Runs {
    * A coding agent writing or changing a script, shown like a run of it: its steps and
    * messages stream as the run's output, Stop ends it, and it lands in the script's history.
    */
-  startAgent(scriptId: string, agent: Agent, argv: string[], cwd: string, stdin: string | undefined, task: string, id: string = crypto.randomUUID()): LiveRun {
+  startAgent(
+    scriptId: string,
+    agent: Agent,
+    argv: string[],
+    cwd: string,
+    stdin: string | undefined,
+    task: string,
+    id: string = crypto.randomUUID(),
+    extra: Record<string, unknown> = {},
+  ): LiveRun {
     const run: LiveRun & { textSize: number; proc?: Subprocess; stopping?: boolean } = {
       id,
       script: scriptId,
-      params: { task, agent: agent.short },
+      params: { task, agent: agent.short, ...extra },
       source: "agent",
       status: "running",
       exitCode: null,
@@ -110,6 +119,8 @@ export class Runs {
       ]);
       const code = await proc.exited;
       for (const e of flushText(st)) this.push(run, e);
+      // The agent's own session, so a chat can continue it next time.
+      if (st.session) run.params = { ...run.params, session: st.session };
       const ok = code === 0 && (st.result?.ok ?? true);
       if (!ok && !run.stopping) {
         const why = (st.result && !st.result.ok && st.result.text) || errTail.trim().split("\n").slice(-3).join("\n") || `${agent.short} stopped with an error.`;

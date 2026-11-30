@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Plus, Search, Settings, X } from "lucide-react";
+import { Plus, Search, Settings, Sparkles, X } from "lucide-react";
 import { Api, EngineError, connect, isTauri, type EngineStatus, type Layout, type RunDetail, type RunEvent, type State } from "./api";
 import { defaults, missing } from "./Form";
 import { ConfirmDeleteDialog, EditScriptDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
@@ -9,6 +9,8 @@ import { Panel, type Opening } from "./Panel";
 import { isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
+import { CHAT, ChatPanel } from "./ChatPanel";
+import { preferredHarness } from "./Dialogs";
 import { setHueIds } from "./icons";
 import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
 
@@ -126,6 +128,8 @@ export function App() {
   useEffect(() => store.set("selected", selected), [selected]);
 
   const script = state?.scripts.find((s) => s.id === selected) ?? null;
+  // The assistant chat takes the panel's place (undefined: closed; null: a new conversation).
+  const [chat, setChat] = useState<string | null | undefined>(undefined);
   if (state) setHueIds(state.scripts.map((s) => s.id));
   const [allAlerts, setAllAlerts] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -240,6 +244,8 @@ export function App() {
   const open = (id: string, at: Omit<Opening, "key"> = {}) => {
     closing.current = false;
     openedByKeyboard.current = viaKeyboard.current;
+    if (id === CHAT) return setChat((c) => c ?? null);
+    setChat(undefined);
     const change = () => {
       setSelected(id);
       setOpening((o) => ({ ...at, key: o.key + 1 }));
@@ -296,6 +302,7 @@ export function App() {
       } else if (e.key === "Escape") {
         if (typing && t !== search.current) t.blur();
         else if (selected && !closing.current) close();
+        else if (chat !== undefined) setChat(undefined);
         else if (query) {
           setQuery("");
           search.current?.focus();
@@ -353,7 +360,7 @@ export function App() {
 
 
   return (
-    <div className={`app ${script ? "has-panel" : ""} ${wide ? "wide" : ""}`}>
+    <div className={`app ${script || chat !== undefined ? "has-panel" : ""} ${wide ? "wide" : ""}`}>
       <div className="catalog">
         {(
           <div className={`bar ${scrolled ? "scrolled" : ""}`}>
@@ -409,6 +416,19 @@ export function App() {
                 Reconnecting…
               </span>
             )}
+            <button
+              className={`ib ${chat !== undefined ? "on" : ""}`}
+              title="Assistant"
+              aria-label="Assistant"
+              aria-pressed={chat !== undefined}
+              onClick={() => {
+                if (chat !== undefined) return setChat(undefined);
+                setSelected(null);
+                setChat(store.get<string | null>("chat", null));
+              }}
+            >
+              <Sparkles size={18} />
+            </button>
             <button className="new-btn" onClick={() => setDialog("new")} aria-label="New script" title="New script">
               <Plus size={16} aria-hidden />
               <span className="label">New script</span>
@@ -420,6 +440,32 @@ export function App() {
           </div>
         )}
         <main className="catalog-body" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}>
+          {!query && state.legacy.length > 0 && (
+            <div className="update-bar note-bar legacy-bar" role="status">
+              <span className="grow">
+                {state.legacy.length === 1 ? "1 script is" : `${state.legacy.length} scripts are`} in an older layout the app no longer reads.
+              </span>
+              {preferredHarness(state.harnesses) ? (
+                <button
+                  className="primary small-btn"
+                  onClick={async () => {
+                    try {
+                      const r = await api.updateScripts(preferredHarness(state.harnesses)!.id);
+                      setSelected(null);
+                      setChat(r.conversation);
+                      store.set("chat", r.conversation);
+                    } catch (e: any) {
+                      setError(e.message);
+                    }
+                  }}
+                >
+                  Update them
+                </button>
+              ) : (
+                <span className="muted small">Install an AI agent such as Claude Code to update them.</span>
+              )}
+            </div>
+          )}
           {/* After an update nothing pops up: its notes are under Settings → What's new. */}
           {!query && upd && (upd.applying || shownError || (upd.ready && laterFor !== upd.ready)) && (
             <div className={`update-bar ${shownError ? "bad" : ""}`} role="status">
@@ -501,6 +547,20 @@ export function App() {
         </main>
       </div>
 
+      {chat !== undefined && !script && (
+        <ChatPanel
+          api={api}
+          state={state}
+          runs={runs}
+          setRuns={setRuns}
+          conversation={chat}
+          onConversation={(c) => {
+            setChat(c);
+            store.set("chat", c);
+          }}
+          onClose={() => setChat(undefined)}
+        />
+      )}
       {script && (
         <Panel
           key={script.id}

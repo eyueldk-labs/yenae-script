@@ -659,7 +659,7 @@ function CardFoot({ script, values, last, every, badge }: { script: Script; valu
 
 /** Needs-you list for the top bar: questions waiting, schedules failing, scripts running. */
 export function attentionOf(state: State, runs: Record<string, RunDetail>) {
-  const name = (id: string) => state.scripts.find((s) => s.id === id)?.name ?? id;
+  const name = (id: string) => (id === "@chat" ? "The assistant" : (state.scripts.find((s) => s.id === id)?.name ?? id));
   const live = Object.values(runs).filter(isLive);
   // One entry per script: its newest waiting run.
   const waitingRuns = live.filter((r) => r.status === "waiting").sort((a, b) => b.startedAt - a.startedAt).filter((r, i, all) => all.findIndex((x) => x.script === r.script) === i);
