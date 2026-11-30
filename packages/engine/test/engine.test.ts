@@ -314,3 +314,34 @@ test.skipIf(process.platform === "win32")("the app chat runs the agent in the sc
     process.env.PATH = oldPath;
   }
 }, 30_000);
+
+test("a script's page is built with React and Tailwind, and its actions can be called", async () => {
+  const ws = engine.settings.workspace;
+  writePackage(ws, "pg", [
+    {
+      exportAs: "default",
+      file: "pg.tsx",
+      body: `import { defineScript } from "@yenae/script";
+import { readFileSync } from "node:fs";
+export default defineScript({
+  name: "Paged",
+  page: { width: 300, render: ({ state }) => <div className="p-4 text-xl">{String(state ?? "nothing yet")}</div> },
+  actions: { hello: (data) => "hi " + data },
+  run(_p, { page }) { page.update(readFileSync ? "updated" : "x"); },
+});`,
+    },
+  ]);
+  await engine.rescan();
+  expect(engine.script("pg").page).toEqual({ width: 300 });
+  const dir = await engine.buildPage("pg");
+  const fs = require("node:fs");
+  expect(fs.existsSync(join(dir, "index.html"))).toBe(true);
+  expect(fs.readFileSync(join(dir, "_entry.css"), "utf8")).toContain("text-xl");
+  expect(JSON.parse(fs.readFileSync(join(ws, "pg/package.json"), "utf8")).dependencies.react).toBeDefined();
+  // Not running: the action runs on its own.
+  expect(await engine.pageAction("pg", "hello", "there")).toBe("hi there");
+  // Running: run's page.update reaches the page's state.
+  const run = engine.run("pg", {}, "manual");
+  await engine.runs.whenDone(run.id);
+  expect(engine.runs.pageState.get("pg")).toBe("updated");
+}, 180_000);

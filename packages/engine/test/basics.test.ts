@@ -39,3 +39,13 @@ describe("params", () => {
     expect(() => coerceParams(s.meta.params, {})).toThrow(/Missing value for "a"/);
   });
 });
+
+test("a missing npm package is recognised in Bun's errors, but not paths, aliases or Node modules", async () => {
+  const { missingPackage } = await import("../src/install");
+  expect(missingPackage("ResolveMessage: Cannot find package 'class-variance-authority' imported from /x/button.tsx")).toBe("class-variance-authority");
+  expect(missingPackage('error: Could not resolve: "@radix-ui/react-slot/dist"')).toBe("@radix-ui/react-slot");
+  expect(missingPackage("Cannot find module 'lodash/fp' from 'a.ts'")).toBe("lodash");
+  expect(missingPackage("Cannot find module './lib/x' from 'a.ts'")).toBeNull();
+  expect(missingPackage("Cannot find module '@/components/ui/button'")).toBeNull();
+  expect(missingPackage("Cannot find module 'node:fs'")).toBeNull();
+});

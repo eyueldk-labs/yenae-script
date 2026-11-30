@@ -3,7 +3,7 @@ import { basename, extname, join, relative } from "node:path";
 import type { ScriptMeta } from "@yenae/script";
 import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
-import { ensureInstalled } from "./install";
+import { addPackage, ensureInstalled, ensurePageDeps, missingPackage } from "./install";
 
 /**
  * A package: a folder with a package.json, like any Node project. Its entry file (package.json
@@ -152,8 +152,26 @@ export async function describe(entry: string, cwd: string, timeoutMs = 20_000): 
   return scripts;
 }
 
+/**
+ * Describes a package, adding npm packages its files import but it doesn't list (a few at
+ * most): a script then works without anyone running bun add.
+ */
+async function describeAdding(entry: string, dir: string): Promise<Described> {
+  const added = new Set<string>();
+  for (;;) {
+    try {
+      return await describe(entry, dir);
+    } catch (e: any) {
+      const name = missingPackage(String(e?.message ?? e));
+      if (!name || added.has(name) || added.size >= 5) throw e;
+      added.add(name);
+      await addPackage(dir, name);
+    }
+  }
+}
+
 /** A version stamp for a package: any change to its files, package.json or lockfile changes it. */
-function packageStamp(dir: string) {
+export function packageStamp(dir: string) {
   let latest = 0;
   let count = 0;
   const walk = (d: string) => {
@@ -177,6 +195,14 @@ function packageStamp(dir: string) {
   };
   walk(dir);
   return `${latest}:${count}`;
+}
+
+function hasTsx(dir: string): boolean {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).some((e) => (e.isFile() ? /\.[jt]sx$/.test(e.name) : e.isDirectory() && !SKIP_DIRS.has(e.name) && hasTsx(join(dir, e.name))));
+  } catch {
+    return false;
+  }
 }
 
 /** A tiny concurrency limiter, so a big workspace doesn't spawn 100 processes at once. */
@@ -210,6 +236,8 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
           // Install before describing, so imports resolve.
           let installError: string | undefined;
           try {
+            // JSX (a page) needs React before the file can even be read.
+            if (hasTsx(join(project.dir, "src"))) await ensurePageDeps(project.dir);
             await ensureInstalled(project.dir);
           } catch (e: any) {
             installError = `Install failed: ${e.message}`;
@@ -220,7 +248,7 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
           if (cached && Array.isArray(cached.meta)) described = cached.meta as Described;
           else {
             try {
-              described = await describe(entry, project.dir);
+              described = await describeAdding(entry, project.dir);
               store.cacheMeta(entry, stamp, described);
             } catch (e: any) {
               // The package doesn't load: one card for it, saying why.

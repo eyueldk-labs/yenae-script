@@ -4,7 +4,9 @@ import { uptime } from "node:os";
 import { Store, type ScheduleRow } from "./db";
 import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
-import { findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
+import { findLegacy, packageStamp, scanWorkspace, type Project, type ScriptInfo } from "./scan";
+import { addPackage, ensurePageDeps, missingPackage } from "./install";
+import { BUN, PAGEBUILD } from "./paths";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
 import { agentCommand, detectAgents } from "./agents";
@@ -588,6 +590,48 @@ The person using this app may not be technical. Finish with one or two plain sen
   open(scriptId: string) {
     const path = this.scriptPath(scriptId);
     return { path, editor: openInEditor(this.settings.workspace, path) };
+  }
+
+  private pageBuilds = new Map<string, Promise<string>>();
+
+  /**
+   * Builds a script's page (React, Tailwind) into its package's dist/pages/<export>/ when the
+   * package changed since the last build, adding what pages need the first time. Returns the folder.
+   */
+  buildPage(scriptId: string): Promise<string> {
+    const script = this.script(scriptId);
+    if (!script.page) return Promise.reject(new Error("This script has no page."));
+    const running = this.pageBuilds.get(scriptId);
+    if (running) return running;
+    const project = this.projects.find((p) => p.id === script.project)!;
+    const p = (async () => {
+      const outdir = join(project.dir, "dist", "pages", script.export);
+      await ensurePageDeps(project.dir);
+      const stamp = packageStamp(project.dir);
+      const stampFile = join(outdir, ".stamp");
+      if (existsSync(join(outdir, "index.html")) && existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return outdir;
+      // Packages the page imports but its package doesn't list are added (a few at most).
+      for (const added = new Set<string>(); ; ) {
+        const proc = Bun.spawn([BUN, PAGEBUILD, script.path, script.export, outdir], { cwd: project.dir, env: { ...process.env }, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
+        const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+        if ((await proc.exited) === 0) break;
+        const msg = (err || out).trim().split("\n").slice(-8).join("\n") || "The page didn't build.";
+        const name = missingPackage(msg);
+        if (!name || added.has(name) || added.size >= 5) throw new Error(msg);
+        added.add(name);
+        await addPackage(project.dir, name);
+      }
+      writeFileSync(stampFile, packageStamp(project.dir));
+      return outdir;
+    })().finally(() => this.pageBuilds.delete(scriptId));
+    this.pageBuilds.set(scriptId, p);
+    return p;
+  }
+
+  /** A page called one of its script's actions. */
+  pageAction(scriptId: string, name: string, data: unknown) {
+    const script = this.script(scriptId);
+    return this.runs.action(script, this.projects.find((p) => p.id === script.project)!, name, data);
   }
 
   /** Where a script's file is on disk, in the system's own form (for "Show in folder"). */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, X } from "lucide-react";
+import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, X } from "lucide-react";
 import type { Api, Layout, LayoutItem, RunDetail, RunSummary, Script, State } from "./api";
 import { folderWith, toggleInFolder } from "./layoutOps";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
@@ -7,6 +7,7 @@ import { RunOutput, friendlyError, plainError } from "./Output";
 import { modalOpen, preferredHarness } from "./Dialogs";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
+import { openPage } from "./PageHost";
 import { Menu, type MenuEntry } from "./Menu";
 import { Glyph, hueOf } from "./icons";
 import { MOD, SOURCE, STATUS, agentOf, fmtAgo, fmtDur, fmtParams, isLive, lastLabel } from "./fmt";
@@ -352,6 +353,11 @@ export function Panel({
             <Glyph script={script} size={22} />
           </span>
           <h2 className="grow">{script.name}</h2>
+          {script.page && (
+            <button className="ib" title="Open its page" aria-label="Open its page" onClick={() => openPage(script).catch((e) => setMsg({ text: String(e?.message ?? e), tone: "bad" }))}>
+              <AppWindow size={16} />
+            </button>
+          )}
           <button className="ib" title="Edit" aria-label="Edit" onClick={() => onEdit()}>
             <Pencil size={16} />
           </button>

@@ -14,6 +14,11 @@ export const SDK_SOURCE = existsSync(join(import.meta.dir, "sdk", "index.ts"))
   ? join(import.meta.dir, "sdk", "index.ts")
   : join(import.meta.dir, "..", "..", "sdk", "src", "index.ts");
 
+/** Builds a script's page (pagebuild.js next to the bundled engine; the .ts source in development). */
+export const PAGEBUILD = existsSync(join(import.meta.dir, "pagebuild.js"))
+  ? join(import.meta.dir, "pagebuild.js")
+  : join(import.meta.dir, "pagebuild.ts");
+
 /** How the engine starts Bun for a script: \`bun runner.js <describe|run> <entry>\`. */
 export const RUN_SCRIPT = [BUN, RUNNER];
 

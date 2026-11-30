@@ -14,7 +14,11 @@ export interface LiveRun extends RunSummary {
 }
 
 export type RunListener = (
-  msg: { type: "run"; run: RunSummary & { pendingAsk: LiveRun["pendingAsk"] } } | { type: "event"; runId: string; event: RunEvent },
+  msg:
+    | { type: "run"; run: RunSummary & { pendingAsk: LiveRun["pendingAsk"] } }
+    | { type: "event"; runId: string; event: RunEvent }
+    /** A script sent its page new state. */
+    | { type: "page"; script: string; state: unknown },
 ) => void;
 
 const MAX_EVENTS = 5000;
@@ -230,6 +234,16 @@ export class Runs {
           case "error":
             run.error = msg.message;
             break;
+          case "page":
+            this.pageState.set(run.script, msg.state);
+            this.emit({ type: "page", script: run.script, state: msg.state });
+            break;
+          case "actionDone": {
+            const w = this.actionWaiters.get(`${run.id}:${msg.id}`);
+            this.actionWaiters.delete(`${run.id}:${msg.id}`);
+            w?.(msg);
+            break;
+          }
           case "done":
             // run() finished. Give stray timers a moment, then end the process.
             doneTimer = setTimeout(() => proc.kill(), 3000);
@@ -270,6 +284,52 @@ export class Runs {
     this.emit({ type: "run", run: this.summary(run) });
     this.finished.get(run.id)?.(this.summary(run));
     this.finished.delete(run.id);
+  }
+
+  /** The latest state each script sent its page. */
+  pageState = new Map<string, unknown>();
+  private actionWaiters = new Map<string, (m: { value?: unknown; error?: string }) => void>();
+  private nextAction = 1;
+
+  /**
+   * A page called one of its script's actions. A running script handles it itself (so it
+   * shares the run's state); otherwise the action runs on its own, in a short process.
+   */
+  async action(script: ScriptInfo, project: Project, name: string, data: unknown): Promise<unknown> {
+    const live = [...this.live.values()].find((r) => r.script === script.id && r.source !== "agent" && (r as any).proc);
+    const done = (m: { value?: unknown; error?: string }) => {
+      if (m.error) throw new Error(m.error);
+      return m.value;
+    };
+    if (live) {
+      const id = this.nextAction++;
+      const reply = new Promise<{ value?: unknown; error?: string }>((resolve) => this.actionWaiters.set(`${live.id}:${id}`, resolve));
+      (live as any).proc.send({ t: "action", id, name, data });
+      return done(await Promise.race([reply, Bun.sleep(60_000).then(() => ({ error: "The script didn't answer." }))]));
+    }
+    let result: { value?: unknown; error?: string } = { error: "The action didn't finish." };
+    const proc = Bun.spawn([...RUN_SCRIPT, "action", script.path], {
+      cwd: project.dir,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+      serialization: "json",
+      windowsHide: true,
+      env: { ...process.env, YENAE_EXPORT: script.export, YENAE_ACTION: name, YENAE_ACTION_DATA: JSON.stringify(data ?? null) },
+      ipc: (msg: ToEngine) => {
+        if (msg.t === "actionDone") result = msg;
+        else if (msg.t === "page") {
+          this.pageState.set(script.id, msg.state);
+          this.emit({ type: "page", script: script.id, state: msg.state });
+        } else if (msg.t === "done") setTimeout(() => proc.kill(), 1000);
+      },
+    } as any);
+    const t = setTimeout(() => proc.kill(), 60_000);
+    const err = await new Response(proc.stderr as any).text();
+    await proc.exited;
+    clearTimeout(t);
+    if (result.error === "The action didn't finish." && err.trim()) result = { error: err.trim().split("\n").find((l) => l.trim() && !/^\s+at\s/.test(l)) ?? err.trim() };
+    return done(result);
   }
 
   /** Agents waiting on the person's answer to a question: run id -> resolve. */

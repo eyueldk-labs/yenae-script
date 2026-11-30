@@ -101,6 +101,8 @@ export interface ScriptMeta {
   schedule?: Schedule;
   /** The file defineScript was called in (for the app's editor and Show in folder). */
   file?: string;
+  /** Present when the script has a page: its window options. */
+  page?: { title?: string; width?: number; height?: number; onTop?: boolean };
 }
 
 /** A Zod object schema (zod 4), as an alternative to the builder for a script's form. */
@@ -109,6 +111,35 @@ export interface ZodObjectLike<T = Record<string, unknown>> {
   safeParse(v: unknown): { success: true; data: T } | { success: false; error: unknown };
   /** Type marker only. */
   _output?: T;
+}
+
+/** What a page gets: the latest state the script sent, and a way to call its actions. */
+export interface PageProps<S = any> {
+  /** What the script last sent with \`page.update(...)\` (undefined before it sends anything). */
+  state: S | undefined;
+  /** Calls one of the script's \`actions\` (in the running script, or on its own if it isn't running). */
+  call: (action: string, data?: unknown) => Promise<unknown>;
+}
+
+/** A page: a React component the app shows in its own small window. */
+export type PageRender<S = any> = (props: PageProps<S>) => unknown;
+
+export interface PageOptions<S = any> {
+  /** Window title (defaults to the script's name). */
+  title?: string;
+  width?: number;
+  height?: number;
+  /** Starts pinned on top of other windows (the window's pin button changes it). */
+  onTop?: boolean;
+  render: PageRender<S>;
+}
+
+/** Passed to run() and to actions. */
+export interface RunContext {
+  page: {
+    /** Sends state to the script's page (if it's open), which re-renders with it. */
+    update(state: unknown): void;
+  };
 }
 
 export interface ScriptDefinition<P extends Params | ZodObjectLike = Params> {
@@ -123,7 +154,14 @@ export interface ScriptDefinition<P extends Params | ZodObjectLike = Params> {
    */
   params?: P;
   schedule?: Schedule;
-  run: (params: P extends ZodObjectLike<infer T> ? T : P extends Params ? ParamValues<P> : never) => unknown | Promise<unknown>;
+  /**
+   * A page for this script, shown in its own window: React (with Tailwind and shadcn).
+   * Window options with \`render\`, or just the render function.
+   */
+  page?: PageOptions | PageRender;
+  /** Things the page can ask the script to do (\`call("pause")\`). */
+  actions?: Record<string, (data: any, ctx: RunContext) => unknown | Promise<unknown>>;
+  run: (params: P extends ZodObjectLike<infer T> ? T : P extends Params ? ParamValues<P> : never, ctx: RunContext) => unknown | Promise<unknown>;
 }
 
 export const DEFINITION = Symbol.for("yenae-script.definition");
@@ -131,31 +169,47 @@ export const DEFINITION = Symbol.for("yenae-script.definition");
 export interface DefinedScript {
   [DEFINITION]: true;
   meta: ScriptMeta;
-  run: (params: Record<string, unknown>) => unknown | Promise<unknown>;
+  run: (params: Record<string, unknown>, ctx?: RunContext) => unknown | Promise<unknown>;
+  /** The page's render function (the app builds it for its window). */
+  render?: PageRender;
+  actions?: ScriptDefinition["actions"];
 }
 
 export function defineScript<P extends Params | ZodObjectLike = {}>(def: ScriptDefinition<P>): DefinedScript {
   const caller = callerFile();
+  // In a page's browser bundle only the page matters: the form (and Zod) isn't read there.
+  const inBrowser = typeof (globalThis as any).Bun === "undefined";
   const zod = isZod(def.params) ? def.params : null;
-  const z = zod ? zodModule(caller) : null;
-  const params: Record<string, ParamSpec> = zod ? zodToSpecs(z, zod) : {};
+  const z = zod && !inBrowser ? zodModule(caller) : null;
+  const params: Record<string, ParamSpec> = z ? zodToSpecs(z, zod!) : {};
   if (!zod) for (const [key, p] of Object.entries((def.params ?? {}) as Params)) params[key] = p.spec;
   const run = def.run as DefinedScript["run"];
+  const page = typeof def.page === "function" ? { render: def.page } : def.page;
   const script: DefinedScript = {
     [DEFINITION]: true,
-    meta: { name: def.name, description: def.description, icon: def.icon, params, schedule: def.schedule, file: caller?.replace(/^file:\/\//, "") },
+    meta: {
+      name: def.name,
+      description: def.description,
+      icon: def.icon,
+      params,
+      schedule: def.schedule,
+      file: caller?.replace(/^file:\/\//, ""),
+      page: page ? { title: page.title, width: page.width, height: page.height, onTop: page.onTop } : undefined,
+    },
+    render: page?.render,
+    actions: def.actions,
     // With Zod, values are checked (and converted) by the schema before the script sees them.
     run: zod
-      ? (values) => {
+      ? (values, ctx) => {
           const r = zod.safeParse(values);
           if (!r.success) throw new InputError(zodIssues(r.error, params));
-          return run(r.data as Record<string, unknown>);
+          return run(r.data as Record<string, unknown>, ctx);
         }
       : run,
   };
   // Run directly with `bun file.ts`: no app host, so run with CLI args.
   // (Not under `bun test`, which makes the test file the main module.)
-  if (!host() && process.env.NODE_ENV !== "test" && isMainModule(caller)) {
+  if (!inBrowser && !host() && process.env.NODE_ENV !== "test" && isMainModule(caller)) {
     queueMicrotask(() => runStandalone(script));
   }
   return script;
@@ -347,7 +401,7 @@ async function runStandalone(script: DefinedScript) {
   const args = parseArgs(process.argv.slice(2));
   const values = coerceParams(script.meta.params, args);
   try {
-    const result = await script.run(values);
+    const result = await script.run(values, { page: { update() {} } });
     if (result !== undefined) console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2));
   } catch (e) {
     console.error(e);

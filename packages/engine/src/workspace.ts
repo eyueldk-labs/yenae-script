@@ -80,6 +80,24 @@ export default defineScript({
     email: z.email().optional().describe("Where to send the report"),  // describe() is the hint
   }),
   \`\`\`
+- A script can have a **page**: a React component the app shows in its own small window (the
+  person can pin it on top). Use a \`.tsx\` file; React, Tailwind and shadcn's helpers are set up
+  in the package the first time (\`bunx shadcn add button\` then works; components land in
+  \`src/components/ui/\`). \`run\` and \`actions\` get \`{ page }\` to send the page new state:
+  \`\`\`tsx
+  export default defineScript({
+    name: "Focus timer",
+    page: { width: 320, height: 240, onTop: true, render: ({ state, call }) => (
+      <div className="p-4">
+        <div className="text-4xl tabular-nums">{state?.left ?? "--:--"}</div>
+        <Button onClick={() => call("pause")}>Pause</Button>
+      </div>
+    ) },                                   // or just: page: ({ state }) => <div>…</div>
+    actions: { pause: async (data, { page }) => { /* … */ } },
+    async run(params, { page }) { page.update({ left: "24:59" }); },
+  });
+  \`\`\`
+  The page runs in a browser: keep Node-only code (fs, child_process…) in run and actions.
 - Ask while running: \`ask.text\`, \`ask.select\`, \`ask.confirm\`, \`ask.file\`, \`ask.folder\`.
 - Show results: \`show.text\`, \`show.markdown\`, \`show.table(rows)\`.
 - Keep all work inside \`run\`. The app imports the file to read its params, so top-level code runs then too.

@@ -18,9 +18,14 @@ export interface ParamSpec {
 }
 
 export interface Script {
+  /** "photo-tools", or "photo-tools#rename" for a package's named export. */
   id: string;
+  /** Its package. */
   project: string;
-  folder: string;
+  /** Which export it is ("default" or a name). */
+  export: string;
+  /** Present when the script has a page (its window options). */
+  page?: { title?: string; width?: number; height?: number; onTop?: boolean };
   name: string;
   description?: string;
   /** Icon name from defineScript (see the SDK's ICONS). */

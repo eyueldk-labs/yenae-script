@@ -21,7 +21,7 @@ const out = join(tauri, "resources/engine");
 // 1. Engine + runner
 rmSync(out, { recursive: true, force: true });
 const build = await Bun.build({
-  entrypoints: [join(root, "packages/engine/src/main.ts"), join(root, "packages/engine/src/runner.ts")],
+  entrypoints: [join(root, "packages/engine/src/main.ts"), join(root, "packages/engine/src/runner.ts"), join(root, "packages/engine/src/pagebuild.ts")],
   outdir: out,
   target: "bun",
 });

@@ -32,7 +32,22 @@ let waiting = 0;
 const pending = new Map<number, (v: unknown) => void>();
 let nextId = 1;
 
-process.on("message", (msg: ToRunner) => {
+/** What run() and actions get: page.update sends state to the script's page. */
+const ctx = { page: { update: (state: unknown) => send({ t: "page", state }) } };
+let current: Definition | undefined;
+
+process.on("message", async (msg: ToRunner) => {
+  if (msg.t === "action") {
+    // The page asked the running script to do something.
+    try {
+      const fn = current?.actions?.[msg.name];
+      if (!fn) throw new Error(`This script has no action called "${msg.name}".`);
+      send({ t: "actionDone", id: msg.id, value: await fn(msg.data, ctx) });
+    } catch (e: any) {
+      send({ t: "actionDone", id: msg.id, error: e?.message ?? String(e) });
+    }
+    return;
+  }
   if (msg.t === "answer") {
     const resolve = pending.get(msg.id);
     if (!resolve) return;
@@ -59,7 +74,7 @@ process.on("message", (msg: ToRunner) => {
   },
 };
 
-type Definition = { meta: any; run: (p: Record<string, unknown>) => unknown };
+type Definition = { meta: any; run: (p: Record<string, unknown>, ctx: unknown) => unknown; actions?: Record<string, (data: unknown, ctx: unknown) => unknown> };
 const isDefinition = (v: any): v is Definition => !!v && typeof v === "object" && !!v[DEFINITION];
 
 /** Every script the entry exports: the default export and each named one. */
@@ -83,8 +98,8 @@ function fail(e: unknown) {
 }
 
 async function main() {
-  if (!scriptPath || (mode !== "describe" && mode !== "run")) {
-    console.error("usage: runner <describe|run> <entry>");
+  if (!scriptPath || (mode !== "describe" && mode !== "run" && mode !== "action")) {
+    console.error("usage: runner <describe|run|action> <entry>");
     process.exit(2);
   }
   if (mode === "describe") process.env.YENAE_DESCRIBE = "1";
@@ -100,10 +115,22 @@ async function main() {
 
   const def = mod[exportName];
   if (!isDefinition(def)) throw new Error(`The package doesn't export a script called "${exportName}".`);
+  current = def;
+
+  // One action on its own (the page called it while the script wasn't running).
+  if (mode === "action") {
+    const name = process.env.YENAE_ACTION ?? "";
+    const fn = def.actions?.[name];
+    if (!fn) throw new Error(`This script has no action called "${name}".`);
+    const value = await fn(JSON.parse(process.env.YENAE_ACTION_DATA || "null"), ctx);
+    send({ t: "actionDone", id: 0, value });
+    send({ t: "done" });
+    return;
+  }
 
   const input = JSON.parse(process.env.YENAE_PARAMS || "{}");
   const values = coerce(def.meta.params ?? {}, input);
-  const result = await def.run(values);
+  const result = await def.run(values, ctx);
   toShow(result);
   send({ t: "done" });
 }
