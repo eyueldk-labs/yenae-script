@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "fflate": "^0.8.2",
-    "yenae-script": "file:../.yenae/sdk"
-  }
+    "@yenae/script": "file:../.yenae/sdk"
+  },
+  "main": "src/index.ts"
 }

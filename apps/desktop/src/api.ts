@@ -104,6 +104,8 @@ export interface State {
   presets: Record<string, Preset[]>;
   /** Scripts that moved to packages of their own (old id -> new id). */
   moved: Record<string, string>;
+  /** Scripts in an older layout the app no longer reads ("Update my scripts" converts them). */
+  legacy: string[];
   platform: string;
 }
 
@@ -189,10 +191,9 @@ export class Api {
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });
   saveLayout = (layout: Layout) => this.req<Layout>("/api/layout", { layout });
   settings = (workspace: string) => this.req<State>("/api/settings", { workspace });
-  newProject = (name: string) => this.req<{ id: string }>("/api/project", { name });
-  /** Creates a script; with an agent, it starts writing it (`run` is that agent's run). */
-  newScript = (project: string, file: string, description: string, harness?: string) =>
-    this.req<{ id: string; run: string | null }>("/api/script", { project, file, description, harness });
+  /** Creates a script (in a package of its own); with an agent, it starts writing it (`run` is that agent's run). */
+  newScript = (name: string, description: string, harness?: string) =>
+    this.req<{ id: string; run: string | null }>("/api/script", { name, description, harness });
   /** Has an agent change a script, in the background; returns the agent's run. */
   editWith = (script: string, harness: string, instructions: string) =>
     this.req<{ run: string }>("/api/edit-with", { script, harness, instructions });

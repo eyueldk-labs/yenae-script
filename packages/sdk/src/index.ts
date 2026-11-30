@@ -99,6 +99,8 @@ export interface ScriptMeta {
   params: Record<string, ParamSpec>;
   /** A suggested schedule. The user turns it on in the app. */
   schedule?: Schedule;
+  /** The file defineScript was called in (for the app's editor and Show in folder). */
+  file?: string;
 }
 
 /** A Zod object schema (zod 4), as an alternative to the builder for a script's form. */
@@ -133,14 +135,15 @@ export interface DefinedScript {
 }
 
 export function defineScript<P extends Params | ZodObjectLike = {}>(def: ScriptDefinition<P>): DefinedScript {
+  const caller = callerFile();
   const zod = isZod(def.params) ? def.params : null;
-  const z = zod ? zodModule(callerFile()) : null;
+  const z = zod ? zodModule(caller) : null;
   const params: Record<string, ParamSpec> = zod ? zodToSpecs(z, zod) : {};
   if (!zod) for (const [key, p] of Object.entries((def.params ?? {}) as Params)) params[key] = p.spec;
   const run = def.run as DefinedScript["run"];
   const script: DefinedScript = {
     [DEFINITION]: true,
-    meta: { name: def.name, description: def.description, icon: def.icon, params, schedule: def.schedule },
+    meta: { name: def.name, description: def.description, icon: def.icon, params, schedule: def.schedule, file: caller?.replace(/^file:\/\//, "") },
     // With Zod, values are checked (and converted) by the schema before the script sees them.
     run: zod
       ? (values) => {
@@ -152,7 +155,7 @@ export function defineScript<P extends Params | ZodObjectLike = {}>(def: ScriptD
   };
   // Run directly with `bun file.ts`: no app host, so run with CLI args.
   // (Not under `bun test`, which makes the test file the main module.)
-  if (!host() && process.env.NODE_ENV !== "test" && isMainModule(callerFile())) {
+  if (!host() && process.env.NODE_ENV !== "test" && isMainModule(caller)) {
     queueMicrotask(() => runStandalone(script));
   }
   return script;
@@ -164,7 +167,7 @@ function isZod(p: unknown): p is ZodObjectLike {
   return !!p && typeof p === "object" && "_zod" in p && typeof (p as any).safeParse === "function";
 }
 
-/** The script's own Zod (from its folder, or fetched on first use), so this SDK needs no copy of it. */
+/** The script's own Zod (from its package), so this SDK needs no copy of it. */
 function zodModule(scriptFile: string | undefined): any {
   for (const from of [scriptFile && scriptFile.replace(/[\\/][^\\/]*$/, ""), process.cwd()]) {
     if (!from) continue;
@@ -172,8 +175,7 @@ function zodModule(scriptFile: string | undefined): any {
       return require(Bun.resolveSync("zod", from));
     } catch {}
   }
-  // A single-file script has no package: Bun fetches Zod 4 on first use.
-  return require("zod@4");
+  throw new Error("This script's form uses Zod, but Zod isn't installed in its package. Run: bun add zod");
 }
 
 /** A value in the form that isn't right: the person fixes it, not the script. */
@@ -248,7 +250,7 @@ function callerFile(): string | undefined {
     const m = /^(?:file:\/\/)?(.+?):\d+:\d+$/.exec(loc.trim());
     if (!m) continue;
     const f = m[1]!;
-    if (!/[\\/]index\.ts$/.test(f) || !/(yenae-script|sdk)[\\/](src[\\/])?index\.ts$/.test(f)) return f;
+    if (!/[\\/]index\.ts$/.test(f) || !/(yenae-script|sdk|@yenae[\\/]script)[\\/](src[\\/])?index\.ts$/.test(f)) return f;
   }
 }
 

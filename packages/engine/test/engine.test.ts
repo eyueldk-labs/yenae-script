@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/engine";
+import { writePackage } from "../src/workspace";
 
 let dir: string;
 let engine: Engine;
@@ -13,11 +14,11 @@ beforeAll(async () => {
   engine = new Engine(join(dir, "data"), { workspace: ws, port: 0 }, { examples: false });
   engine.start();
   await engine.scanning;
-  await engine.newProject("p");
-  mkdirSync(join(ws, "p/scripts/sub"), { recursive: true });
-  writeFileSync(
-    join(ws, "p/scripts/ask.ts"),
-    `import { defineScript, number, ask, show } from "@yenae/script";
+  writePackage(ws, "p", [
+    {
+      exportAs: "ask",
+      file: "ask.ts",
+      body: `import { defineScript, number, ask, show } from "@yenae/script";
 export default defineScript({
   name: "Ask", icon: "message", params: { n: number().default(2) },
   async run({ n }) {
@@ -27,9 +28,10 @@ export default defineScript({
     return [{ n }];
   },
 });`,
-  );
-  writeFileSync(join(ws, "p/scripts/sub/plain.ts"), `// Says hi\nconsole.log("hi from plain");`);
-  writeFileSync(join(ws, "p/scripts/broken.ts"), `import { defineScript } from "@yenae/script";\nimport "does-not-exist";\nexport default defineScript({ name: "B", run() {} });`);
+    },
+    { exportAs: "hi", file: "hi.ts", body: `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "Hi", description: "Says hi", run() { console.log("hi from plain"); } });` },
+  ]);
+  writePackage(ws, "q", [{ exportAs: "default", file: "broken.ts", body: `import { defineScript } from "@yenae/script";\nimport "does-not-exist";\nexport default defineScript({ name: "B", run() {} });` }]);
   await engine.rescan();
 }, 60_000);
 
@@ -42,24 +44,24 @@ afterAll(async () => {
   } catch {}
 });
 
-test("scan finds scripts, folders and params", () => {
+test("scan finds each script a package exports, with its form", () => {
   const ids = engine.scripts.map((s) => s.id);
-  expect(ids).toEqual(["p/scripts/ask.ts", "p/scripts/broken.ts", "p/scripts/sub/plain.ts"]);
-  const ask = engine.script("p/scripts/ask.ts");
+  expect(ids).toEqual(["p#ask", "p#hi", "q"]);
+  const ask = engine.script("p#ask");
   expect(ask.name).toBe("Ask");
   expect(ask.params.n?.default).toBe(2);
-  const plain = engine.script("p/scripts/sub/plain.ts");
-  expect(plain.plain).toBe(true);
-  expect(plain.folder).toBe("sub");
-  expect(plain.description).toBe("Says hi");
   expect(ask.asks).toBe(true);
   expect(ask.icon).toBe("message");
-  expect(plain.asks).toBe(false);
-  expect(engine.script("p/scripts/broken.ts").error).toContain("does-not-exist");
+  expect(ask.file.endsWith(join("p", "src", "scripts", "ask.ts"))).toBe(true);
+  expect(ask.path.endsWith(join("p", "src", "index.ts"))).toBe(true);
+  const hi = engine.script("p#hi");
+  expect(hi.description).toBe("Says hi");
+  expect(hi.asks).toBe(false);
+  expect(engine.script("q").error).toContain("does-not-exist");
 });
 
 test("a run asks, gets an answer and shows results", async () => {
-  const run = engine.run("p/scripts/ask.ts", { n: "5" }, "manual");
+  const run = engine.run("p#ask", { n: "5" }, "manual");
   // Wait for the question.
   for (let i = 0; i < 100 && !engine.runs.live.get(run.id)?.pendingAsk; i++) await Bun.sleep(50);
   const live = engine.runs.live.get(run.id)!;
@@ -75,13 +77,13 @@ test("a run asks, gets an answer and shows results", async () => {
 }, 30_000);
 
 test("plain scripts run and exit on their own", async () => {
-  const run = engine.run("p/scripts/sub/plain.ts", {}, "manual");
+  const run = engine.run("p#hi", {}, "manual");
   const done = await engine.runs.whenDone(run.id);
   expect(done.status).toBe("ok");
 });
 
 test("stop ends a run", async () => {
-  const run = engine.run("p/scripts/ask.ts", {}, "manual");
+  const run = engine.run("p#ask", {}, "manual");
   for (let i = 0; i < 100 && !engine.runs.live.get(run.id)?.pendingAsk; i++) await Bun.sleep(50);
   engine.runs.stop(run.id);
   const done = await engine.runs.whenDone(run.id);
@@ -92,10 +94,10 @@ test("stop ends a run", async () => {
 }, 30_000);
 
 test("state shows each schedule's last run and recent runs", async () => {
-  engine.setSchedule("p/scripts/sub/plain.ts", "1h", {}, true);
+  engine.setSchedule("p#hi", "1h", {}, true);
   let sched: any;
   for (let i = 0; i < 100; i++) {
-    sched = engine.state().schedules.find((s) => s.script === "p/scripts/sub/plain.ts");
+    sched = engine.state().schedules.find((s) => s.script === "p#hi");
     if (sched?.last && sched.last.status !== "running") break;
     await Bun.sleep(50);
   }
@@ -104,23 +106,23 @@ test("state shows each schedule's last run and recent runs", async () => {
   expect(sched.last.events).toBeUndefined();
   const recent = engine.state().recent;
   expect(recent[0]!.id).toBe(sched.last.id);
-  engine.setSchedule("p/scripts/sub/plain.ts", "1h", {}, false);
+  engine.setSchedule("p#hi", "1h", {}, false);
 }, 30_000);
 
 test("the layout is saved, normalized and shown in state", () => {
   const saved = engine.saveLayout({
-    favourites: ["p/scripts/ask.ts"],
-    items: [{ type: "folder", id: "f", name: "Mine", scripts: ["p/scripts/sub/plain.ts", "p/scripts/ask.ts"] }],
+    favourites: ["p#ask"],
+    items: [{ type: "folder", id: "f", name: "Mine", scripts: ["p#hi", "p#ask"] }],
   });
-  expect(saved.items[0]).toEqual({ type: "folder", id: "f", name: "Mine", scripts: ["p/scripts/sub/plain.ts", "p/scripts/ask.ts"] });
-  expect(saved.items.slice(1)).toEqual([{ type: "script", id: "p/scripts/broken.ts" }]);
+  expect(saved.items[0]).toEqual({ type: "folder", id: "f", name: "Mine", scripts: ["p#hi", "p#ask"] });
+  expect(saved.items.slice(1)).toEqual([{ type: "script", id: "q" }]);
   const st = engine.state();
   expect(st.layout).toEqual(saved);
-  expect(st.lastRuns["p/scripts/ask.ts"]?.script).toBe("p/scripts/ask.ts");
+  expect(st.lastRuns["p#ask"]?.script).toBe("p#ask");
 });
 
 test("busy while a run is live", async () => {
-  const run = engine.run("p/scripts/ask.ts", {}, "manual");
+  const run = engine.run("p#ask", {}, "manual");
   expect(engine.busy()).toEqual({ busy: true, reason: "a script is running" });
   for (let i = 0; i < 100 && !engine.runs.live.get(run.id)?.pendingAsk; i++) await Bun.sleep(50);
   engine.runs.stop(run.id);
@@ -139,10 +141,10 @@ test("an agent's work shows as a run of the script: steps, messages, done", asyn
     { type: "result", subtype: "success", is_error: false, result: "It now lists your files." },
   ];
   const code = `for (const l of ${JSON.stringify(lines.map((l) => JSON.stringify(l)))}) console.log(l);`;
-  const run = engine.runs.startAgent("p/scripts/ask.ts", claude, [process.execPath, "-e", code], process.cwd(), undefined, "list files");
+  const run = engine.runs.startAgent("p#ask", claude, [process.execPath, "-e", code], process.cwd(), undefined, "list files");
   // An agent at work holds back updates (a restart would cut it off), but not schedules.
   expect(engine.busy().reason).toBe("a script is being written");
-  expect(engine.runs.isRunning("p/scripts/ask.ts")).toBe(false);
+  expect(engine.runs.isRunning("p#ask")).toBe(false);
   const done = await engine.runs.whenDone(run.id);
   expect(done.status).toBe("ok");
   const ev = engine.store.getRun(run.id)!.events as any[];
@@ -152,30 +154,40 @@ test("an agent's work shows as a run of the script: steps, messages, done", asyn
   expect(ev.filter((e) => e.t === "show").length).toBe(1); // the final summary isn't repeated
 }, 30_000);
 
-test("delete moves a script to the trash; restore puts it back with its schedule", async () => {
-  writeFileSync(join(engine.settings.workspace, "p/scripts/tmp-del.ts"), `console.log("bye")`);
+test("delete takes a script out of its package (or the whole package when alone); restore puts it back", async () => {
+  const ws = engine.settings.workspace;
+  // One of several: its file goes, and so does the line exporting it.
+  writeFileSync(join(ws, "p/src/scripts/tmp-del.ts"), `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "Tmp", run() {} });`);
+  writeFileSync(join(ws, "p/src/index.ts"), (await Bun.file(join(ws, "p/src/index.ts")).text()) + `export { default as tmpDel } from "./scripts/tmp-del";\n`);
   await engine.rescan();
-  engine.setSchedule("p/scripts/tmp-del.ts", "1h", {}, true);
-  const trash = await engine.deleteScript("p/scripts/tmp-del.ts");
-  expect(engine.state().scripts.some((s: any) => s.id === "p/scripts/tmp-del.ts")).toBe(false);
-  expect(engine.store.schedules().find((s) => s.script === "p/scripts/tmp-del.ts")?.enabled).toBe(false);
-  const id = await engine.restoreScript(trash);
-  expect(id).toBe("p/scripts/tmp-del.ts");
-  expect(engine.state().scripts.some((s: any) => s.id === id)).toBe(true);
-  expect(engine.store.schedules().find((s) => s.script === id)?.enabled).toBe(true);
+  engine.setSchedule("p#tmpDel", "1h", {}, true);
+  const trash = await engine.deleteScript("p#tmpDel");
+  expect(engine.state().scripts.map((s: any) => s.id)).toEqual(["p#ask", "p#hi", "q"]);
+  expect(await Bun.file(join(ws, "p/src/index.ts")).text()).not.toContain("tmp-del");
+  expect(engine.store.schedules().find((s) => s.script === "p#tmpDel")?.enabled).toBe(false);
+  expect(await engine.restoreScript(trash)).toBe("p#tmpDel");
+  expect(engine.state().scripts.some((s: any) => s.id === "p#tmpDel")).toBe(true);
+  expect(engine.store.schedules().find((s) => s.script === "p#tmpDel")?.enabled).toBe(true);
+
+  // Alone in its package: the whole package goes, and comes back.
+  const { id: solo } = await engine.newScript("Solo one", "");
+  const t2 = await engine.deleteScript(solo);
+  expect(require("node:fs").existsSync(join(ws, solo))).toBe(false);
+  expect(await engine.restoreScript(t2)).toBe(solo);
+  expect(engine.script(solo).name).toBe("Solo one");
 }, 30_000);
 
 test("startup scripts run once after the computer starts, not after an app restart", async () => {
   const data = join(dir, "data");
-  engine.setStartup("p/scripts/sub/plain.ts", true, {});
-  expect(engine.state().startup).toEqual(["p/scripts/sub/plain.ts"]);
+  engine.setStartup("p#hi", true, {});
+  expect(engine.state().startup).toEqual(["p#hi"]);
 
   // Same boot: an engine restart doesn't run it.
   const e2 = new Engine(data, { workspace: join(dir, "ws"), port: 0 }, { examples: false });
   e2.start();
   await e2.scanning;
   await Bun.sleep(300);
-  expect(e2.store.listRuns("p/scripts/sub/plain.ts", 50).filter((r) => r.source === "startup").length).toBe(0);
+  expect(e2.store.listRuns("p#hi", 50).filter((r) => r.source === "startup").length).toBe(0);
   e2.stop();
 
   // A new boot (pretend the last one was long ago): it runs.
@@ -184,21 +196,19 @@ test("startup scripts run once after the computer starts, not after an app resta
   writeFileSync(f, JSON.stringify({ ...v, boot: 1 }));
   const e3 = new Engine(data, { workspace: join(dir, "ws"), port: 0 }, { examples: false });
   e3.start();
-  for (let i = 0; i < 50 && e3.store.listRuns("p/scripts/sub/plain.ts", 50).filter((r) => r.source === "startup").length === 0; i++) await Bun.sleep(100);
-  expect(e3.store.listRuns("p/scripts/sub/plain.ts", 50).filter((r) => r.source === "startup").length).toBe(1);
+  for (let i = 0; i < 50 && e3.store.listRuns("p#hi", 50).filter((r) => r.source === "startup").length === 0; i++) await Bun.sleep(100);
+  expect(e3.store.listRuns("p#hi", 50).filter((r) => r.source === "startup").length).toBe(1);
   e3.stop();
-  engine.setStartup("p/scripts/sub/plain.ts", false);
+  engine.setStartup("p#hi", false);
   expect(engine.state().startup).toEqual([]);
 });
 
 test("a secret value reaches the script but is never kept in its history", async () => {
-  writeFileSync(
-    join(dir, "ws", "p/scripts/key.ts"),
-    `import { defineScript, secret } from "@yenae/script";
-export default defineScript({ name: "Key", params: { key: secret() }, run({ key }) { return "got " + key.length; } });`,
-  );
+  writePackage(join(dir, "ws"), "k", [
+    { exportAs: "default", file: "key.ts", body: `import { defineScript, secret } from "@yenae/script";\nexport default defineScript({ name: "Key", params: { key: secret() }, run({ key }) { return "got " + key.length; } });` },
+  ]);
   await engine.rescan();
-  const run = engine.run("p/scripts/key.ts", { key: "hunter22" }, "manual");
+  const run = engine.run("k", { key: "hunter22" }, "manual");
   const done = await engine.runs.whenDone(run.id);
   expect(done.status).toBe("ok");
   expect(JSON.stringify(engine.runs.get(run.id)!.events)).toContain("got 8");
@@ -209,7 +219,7 @@ export default defineScript({ name: "Key", params: { key: secret() }, run({ key 
 test("an agent's question waits in the app, and the answer goes back to it", async () => {
   const { AGENTS } = await import("../src/agents");
   const claude = AGENTS.find((a) => a.id === "claude")!;
-  const run = engine.runs.startAgent("p/scripts/ask.ts", claude, [process.execPath, "-e", "await Bun.sleep(5000)"], process.cwd(), undefined, "t");
+  const run = engine.runs.startAgent("p#ask", claude, [process.execPath, "-e", "await Bun.sleep(5000)"], process.cwd(), undefined, "t");
   const answer = engine.runs.askFromAgent(run.id, { kind: "select", message: "Which drive?", options: [{ value: "D:", label: "D:" }] });
   const live = engine.runs.get(run.id)!;
   expect(live.status).toBe("waiting");
@@ -222,66 +232,57 @@ test("an agent's question waits in the app, and the answer goes back to it", asy
 }, 30_000);
 
 test("presets are kept per script, named once each", () => {
-  const saved = engine.setPresets("p/scripts/ask.ts", [
+  const saved = engine.setPresets("p#ask", [
     { name: " Small ", values: { n: 1 } },
     { name: "small", values: { n: 9 } },
     { name: "", values: {} },
     { name: "Big", values: { n: 100 } },
   ]);
   expect(saved.map((p) => p.name)).toEqual(["Small", "Big"]);
-  expect(engine.state().presets["p/scripts/ask.ts"]![1]!.values).toEqual({ n: 100 });
-  engine.setPresets("p/scripts/ask.ts", []);
-  expect(engine.state().presets["p/scripts/ask.ts"]).toBeUndefined();
+  expect(engine.state().presets["p#ask"]![1]!.values).toEqual({ n: 100 });
+  engine.setPresets("p#ask", []);
+  expect(engine.state().presets["p#ask"]).toBeUndefined();
 });
 
-test("old packages become single files, and history, schedule, group and presets follow", async () => {
-  const root = mkdtempSync(join(tmpdir(), "yenae-split-"));
+
+
+test("old layouts are reported, and moves.json carries history, schedule, group and presets to the new ids", async () => {
+  const root = mkdtempSync(join(tmpdir(), "yenae-moves-"));
   const ws = join(root, "ws");
   const data = join(root, "data");
-  // An older app: one package with two scripts, and things remembered about one of them.
-  const before = new Engine(data, { workspace: ws, port: 0 }, { examples: false });
-  before.stop();
-  rmSync(join(ws, ".yenae", "split-packages.json"), { force: true });
-  mkdirSync(join(ws, "tools/scripts"), { recursive: true });
-  writeFileSync(join(ws, "tools/package.json"), JSON.stringify({ name: "tools" }));
-  writeFileSync(join(ws, "tools/scripts/a.ts"), `console.log("a")`);
-  writeFileSync(join(ws, "tools/scripts/b.ts"), `console.log("b")`);
-  before.store.insertRun({ id: "r1", script: "tools/scripts/a.ts", params: {}, source: "manual", status: "ok", exitCode: 0, error: null, startedAt: 1, endedAt: 2 } as any);
-  before.store.saveSchedule({ script: "tools/scripts/a.ts", every: "1h", params: {}, enabled: false, nextRun: null, lastRunId: null });
-  before.store.setValue((before as any).layoutKey, { favourites: [], items: [{ type: "folder", id: "g", name: "Daily", scripts: ["tools/scripts/a.ts"] }] });
-  writeFileSync(join(data, "presets.json"), JSON.stringify({ "tools/scripts/a.ts": [{ name: "P", values: {} }] }));
-
+  mkdirSync(join(ws, "old/scripts"), { recursive: true });
+  writeFileSync(join(ws, "old/package.json"), "{}");
+  writeFileSync(join(ws, "old/scripts/a.ts"), `import { defineScript } from "yenae-script";\nexport default defineScript({ name: "A", run() {} });`);
+  writeFileSync(join(ws, "loose.ts"), `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "L", run() {} });`);
+  writeFileSync(join(ws, "notes.ts"), `console.log("not a script")`);
   const e = new Engine(data, { workspace: ws, port: 0 }, { examples: false });
   e.start();
   await e.scanning;
-  const st = e.state();
-  expect(st.scripts.map((s) => s.id).sort()).toEqual(["a.ts", "b.ts"]);
-  expect(e.store.listRuns("a.ts", 10).map((r) => r.id)).toEqual(["r1"]);
-  expect(st.schedules.map((s) => s.script)).toEqual(["a.ts"]);
-  expect(st.layout.items.find((i) => i.type === "folder")).toEqual({ type: "folder", id: "g", name: "Daily", scripts: ["a.ts"] });
-  expect(Object.keys(st.presets)).toEqual(["a.ts"]);
-  expect(st.moved["tools/scripts/a.ts"]).toBe("a.ts");
+  expect(e.state().legacy).toEqual(["loose.ts", "old/"]);
+
+  // What the app remembered under the old id.
+  e.store.insertRun({ id: "r1", script: "old/scripts/a.ts", params: {}, source: "manual", status: "ok", exitCode: 0, error: null, startedAt: 1, endedAt: 2 } as any);
+  e.store.saveSchedule({ script: "old/scripts/a.ts", every: "1h", params: {}, enabled: false, nextRun: null, lastRunId: null });
+  e.store.setValue((e as any).layoutKey, { favourites: [], items: [{ type: "folder", id: "g", name: "Daily", scripts: ["old/scripts/a.ts"] }] });
+  writeFileSync(join(data, "presets.json"), JSON.stringify({ "old/scripts/a.ts": [{ name: "P", values: {} }] }));
   e.stop();
-}, 30_000);
 
-test("a single file in the scripts folder is a script, with @yenae/script and no install", async () => {
-  const ws = join(dir, "ws");
-  writeFileSync(join(ws, "solo.ts"), `import { defineScript, text } from "@yenae/script";\nexport default defineScript({ name: "Solo", params: { who: text().default("you") }, run: ({ who }) => "hi " + who });`);
-  await engine.rescan();
-  const s = engine.script("solo.ts");
-  expect(s.name).toBe("Solo");
-  expect(s.error).toBeUndefined();
-  const run = engine.run("solo.ts", { who: "Ann" }, "manual");
-  expect((await engine.runs.whenDone(run.id)).status).toBe("ok");
-  expect(JSON.stringify(engine.runs.get(run.id)!.events)).toContain("hi Ann");
-}, 30_000);
-
-test("a script's packages are fetched before its first run, even ones loaded inside run()", async () => {
-  const ws = join(dir, "ws");
-  const cache = process.env.BUN_INSTALL_CACHE_DIR!;
-  writeFileSync(join(ws, "later.ts"), `// Loads a package only when it runs\nconst { default: isOdd } = await import("is-odd@3");\nconsole.log(isOdd(3));`);
-  await engine.rescan();
-  const fetched = () => require("node:fs").readdirSync(cache).some((n: string) => n.startsWith("is-odd@3"));
-  for (let i = 0; i < 100 && !fetched(); i++) await Bun.sleep(200);
-  expect(fetched()).toBe(true);
-}, 40_000);
+  // An agent converts it and says what moved where.
+  rmSync(join(ws, "old"), { recursive: true });
+  rmSync(join(ws, "loose.ts"));
+  writePackage(ws, "tools", [{ exportAs: "a", file: "a.ts", body: `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "A", run() {} });` }]);
+  writeFileSync(join(ws, ".yenae/moves.json"), JSON.stringify({ "old/scripts/a.ts": "tools#a" }));
+  const e2 = new Engine(data, { workspace: ws, port: 0 }, { examples: false });
+  e2.start();
+  await e2.scanning;
+  const st = e2.state();
+  expect(st.legacy).toEqual([]);
+  expect(st.scripts.map((s) => s.id)).toEqual(["tools#a"]);
+  expect(e2.store.listRuns("tools#a", 10).map((r) => r.id)).toEqual(["r1"]);
+  expect(st.schedules.map((s) => s.script)).toEqual(["tools#a"]);
+  expect(st.layout.items).toEqual([{ type: "folder", id: "g", name: "Daily", scripts: ["tools#a"] }]);
+  expect(Object.keys(st.presets)).toEqual(["tools#a"]);
+  expect(st.moved).toEqual({ "old/scripts/a.ts": "tools#a" });
+  expect(require("node:fs").existsSync(join(ws, ".yenae/moves.json"))).toBe(false);
+  e2.stop();
+}, 60_000);

@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "yenae-script": "file:../.yenae/sdk"
-  }
+    "@yenae/script": "file:../.yenae/sdk"
+  },
+  "main": "src/index.ts"
 }

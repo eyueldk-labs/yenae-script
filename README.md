@@ -4,18 +4,22 @@ A small desktop app for your own TypeScript scripts. Pick a script, fill in its 
 
 ## How scripts are organised
 
-Your scripts folder (default `~/yenae-scripts`, changeable in Settings) holds scripts, one file each. There is no package.json or node_modules: `@yenae/script` comes from the app (a Bun plugin in the runner), and other packages a script imports are fetched by Bun the first time it runs (`--install=fallback`), into the app's data folder. Pin versions in the import: `import { z } from "zod@4"`.
+Your scripts folder (default `~/yenae-scripts`, changeable in Settings) holds packages. A package is a folder with a `package.json`, a normal TypeScript project; its entry (`main`, usually `src/index.ts`) exports the scripts, and every `defineScript` it exports is one script in the app (`photo-tools` for the default export, `photo-tools#rename` for a named one):
 
 ```
 yenae-scripts/
-  resize-images.ts      # one script
-  reports/weekly.ts     # sub-folders are fine
-  lib/helpers.ts        # shared code, not listed
-  AGENTS.md             # conventions, read by agents
-  .mcp.json             # points agents at the app's MCP server
+  photo-tools/
+    package.json          # "main": "src/index.ts", dependencies
+    src/
+      index.ts            # export { default } from "./scripts/resize"; export { default as rename } from "./scripts/rename";
+      scripts/resize.ts
+      scripts/rename.ts
+      lib/                # shared code
+  AGENTS.md               # conventions, read by agents
+  .mcp.json               # points agents at the app's MCP server
 ```
 
-Older scripts may still live in packages (a folder with `package.json` and `scripts/`); those keep working, and the app runs `bun install` for them. On first start, packages that are just one script with plain dependencies are turned into single files (their versions go into the imports).
+The app runs `bun install` in a package when its `package.json` changes. Scripts in an older layout (loose files, or packages with a `scripts/` folder and no entry) aren't read; the app offers to have your agent convert them, and the agent records old → new ids in `.yenae/moves.json` so history, schedules, groups and presets follow.
 
 ```ts
 import { defineScript, text, folder, ask, show } from "@yenae/script";

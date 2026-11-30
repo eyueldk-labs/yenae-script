@@ -111,10 +111,8 @@ export function serve(engine: Engine) {
             engine.saveSettings({ workspace: body.workspace });
             await engine.scanning;
             return json(req, engine.state());
-          case "/api/project":
-            return json(req, { id: await engine.newProject(body.name) });
           case "/api/script":
-            return json(req, await engine.newScript(body.project, body.file, body.description ?? "", body.harness));
+            return json(req, await engine.newScript(body.name, body.description ?? "", body.harness));
           case "/api/script/source":
             if (req.method === "POST") return json(req, await engine.writeSource(body.script, String(body.text ?? "")));
             return json(req, { text: engine.readSource(q("id") ?? "") });

@@ -1,16 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { uptime } from "node:os";
 import { Store, type ScheduleRow } from "./db";
 import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
-import { scanWorkspace, type Project, type ScriptInfo } from "./scan";
-import { ensureWorkspace, createProject, createScript, seedExamples } from "./workspace";
+import { findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
+import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
 import { agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
-import { insideWorkspace, parseEvery } from "./paths";
-import { allMoves, packagesToFiles, splitPackages } from "./split";
+import { insideWorkspace, parseEvery, toPosix } from "./paths";
 import type { RunSource, RunSummary } from "./db";
 import { normalizeLayout, type Layout } from "./layout";
 
@@ -191,15 +190,8 @@ export class Engine {
   private openWorkspace() {
     mkdirSync(this.settings.workspace, { recursive: true });
     ensureWorkspace(this.settings.workspace, { url: this.mcpUrl, token: this.settings.token });
-    // Scripts import @yenae/script; the runner gives them this copy (no install needed).
-    process.env.YENAE_SDK = join(this.settings.workspace, ".yenae", "sdk", "index.ts");
     if (this.opts.examples !== false) seedExamples(this.settings.workspace);
-    try {
-      this.applyMoves(splitPackages(this.settings.workspace));
-      this.applyMoves(packagesToFiles(this.settings.workspace));
-    } catch (e: any) {
-      console.error(`Couldn't give each script its own package: ${e?.message ?? e}`);
-    }
+    this.applyMovesFile();
     ensureBridge(this.settings.workspace);
     this.emptyOldTrash();
     this.watcher?.close();
@@ -217,7 +209,26 @@ export class Engine {
     this.rescan();
   }
 
-  /** Scripts moved to packages of their own: their history, schedule, place and settings follow. */
+  /**
+   * After an agent reorganised scripts (see "Update my scripts"), .yenae/moves.json says which
+   * old script id is which new one: their history, schedule, place and settings follow, once.
+   */
+  private applyMovesFile() {
+    const path = join(this.settings.workspace, ".yenae", "moves.json");
+    if (!existsSync(path)) return;
+    try {
+      const raw = JSON.parse(readFileSync(path, "utf8"));
+      const moved = Object.fromEntries(Object.entries(raw ?? {}).filter(([a, b]) => typeof a === "string" && typeof b === "string" && a !== b)) as Record<string, string>;
+      this.applyMoves(moved);
+      const done = { ...((this.store.getValue("moved") as Record<string, string> | null) ?? {}), ...moved };
+      this.store.setValue("moved", done);
+      renameSync(path, join(this.settings.workspace, ".yenae", `moves-applied-${Date.now()}.json`));
+    } catch (e: any) {
+      console.error(`Couldn't read .yenae/moves.json: ${e?.message ?? e}`);
+    }
+  }
+
+  /** Scripts that moved: their history, schedule, place and settings follow. */
   private applyMoves(moved: Record<string, string>) {
     const entries = Object.entries(moved);
     if (!entries.length) return;
@@ -282,7 +293,7 @@ export class Engine {
     return {
       workspace: this.settings.workspace,
       mcpUrl: this.mcpUrl,
-      projects: this.projects.filter((p) => !p.loose).map(({ id, name }) => ({ id, name })),
+      projects: this.projects.map(({ id, name }) => ({ id, name })),
       scripts: this.scripts.map(({ path, ...s }) => s),
       // Each schedule carries its last run, so a failing one can't hide behind its interval.
       schedules: this.store.schedules().map((s) => ({ ...s, last: this.lastRun(s.lastRunId) })),
@@ -296,7 +307,9 @@ export class Engine {
       harnesses: detectAgents(),
       startup: this.startupScripts(),
       // Scripts that moved to packages of their own, so the window can carry over what it remembers.
-      moved: allMoves(this.settings.workspace),
+      moved: (this.store.getValue("moved") as Record<string, string> | null) ?? {},
+      // Scripts in an older layout this app no longer reads: "Update my scripts" converts them.
+      legacy: findLegacy(this.settings.workspace),
       presets: this.presets(),
       platform: process.platform,
     };
@@ -328,13 +341,13 @@ export class Engine {
   /** A script's code, for the app's editor. */
   readSource(scriptId: string) {
     this.script(scriptId);
-    return readFileSync(insideWorkspace(this.settings.workspace, scriptId), "utf8");
+    return readFileSync(this.script(scriptId).file, "utf8");
   }
 
   /** Saves a script's code and says whether it still loads (the error if not). */
   async writeSource(scriptId: string, text: string) {
     this.script(scriptId);
-    writeFileSync(insideWorkspace(this.settings.workspace, scriptId), text);
+    writeFileSync(this.script(scriptId).file, text);
     await this.rescan();
     return { error: this.scripts.find((x) => x.id === scriptId)?.error ?? null };
   }
@@ -348,8 +361,26 @@ export class Engine {
    * file moves to `.yenae/trash/` (with its schedule and place in the layout) so it can be
    * put back. Returns the id to restore it with.
    */
+  /**
+   * Deletes a script into the trash. Alone in its package: the whole package goes. One of
+   * several: its file goes and the line exporting it is taken out of the entry.
+   */
   async deleteScript(scriptId: string) {
-    this.script(scriptId);
+    const script = this.script(scriptId);
+    const project = this.projects.find((p) => p.id === script.project)!;
+    const alone = this.scripts.filter((s) => s.project === script.project).length === 1;
+    let removed: { file: string; line: string } | null = null;
+    if (!alone) {
+      if (script.file === script.path) throw new Error("This script is written in its package's main file, next to others. Ask your agent to remove it.");
+      const entry = readFileSync(script.path, "utf8");
+      const mod = toPosix(relative(dirname(script.path), script.file)).replace(/\.[mc]?[tj]sx?$/, "");
+      const lines = entry.split("\n");
+      const at = lines.findIndex((l) => /^\s*export\b/.test(l) && new RegExp(`["']\\.?\\.?/?${mod.replace(/^\.\//, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\.[mc]?[tj]sx?)?["']`).test(l));
+      if (at < 0) throw new Error("Couldn't find where this script is exported. Ask your agent to remove it.");
+      removed = { file: toPosix(relative(project.dir, script.file)), line: lines[at]! };
+      lines.splice(at, 1);
+      writeFileSync(script.path, lines.join("\n"));
+    }
     for (const r of [...this.runs.live.values()]) if (r.script === scriptId) this.runs.stop(r.id);
     const schedule = this.store.schedules().find((x) => x.script === scriptId) ?? null;
     if (schedule?.enabled) this.scheduler.set(scriptId, schedule.every, schedule.params, false);
@@ -359,23 +390,39 @@ export class Engine {
     if (presets.length) this.setPresets(scriptId, []);
     const trashId = String(Date.now());
     const dir = join(this.trashDir, trashId);
-    const dest = join(dir, "files", scriptId);
-    mkdirSync(dirname(dest), { recursive: true });
-    renameSync(insideWorkspace(this.settings.workspace, scriptId), dest);
-    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, schedule, startup, presets, layout: this.layout() }, null, 2));
+    mkdirSync(join(dir, "files"), { recursive: true });
+    if (alone) renameSync(project.dir, join(dir, "files", "package"));
+    else renameSync(script.file, join(dir, "files", "script"));
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, presets, layout: this.layout() }, null, 2));
     await this.rescan();
     return trashId;
   }
 
-  /** Puts a deleted script back: its file, its schedule (if it was on) and its place. */
+  /** Puts a deleted script back: its files, its schedule (if it was on), settings and place. */
   async restoreScript(trashId: string) {
     if (!/^\d+$/.test(trashId)) throw new Error("Nothing to restore.");
     const dir = join(this.trashDir, trashId);
-    const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as { script: string; schedule: ScheduleRow | null; startup?: Record<string, unknown> | null; presets?: Preset[]; layout: Layout };
-    const target = insideWorkspace(this.settings.workspace, meta.script);
-    if (existsSync(target)) throw new Error("A script with that name exists again, so it can't be put back.");
-    mkdirSync(dirname(target), { recursive: true });
-    renameSync(join(dir, "files", meta.script), target);
+    const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as {
+      script: string;
+      project: string;
+      removed: { file: string; line: string } | null;
+      schedule: ScheduleRow | null;
+      startup?: Record<string, unknown> | null;
+      presets?: Preset[];
+      layout: Layout;
+    };
+    const pkgDir = insideWorkspace(this.settings.workspace, meta.project);
+    if (!meta.removed) {
+      if (existsSync(pkgDir)) throw new Error("A package with that name exists again, so it can't be put back.");
+      renameSync(join(dir, "files", "package"), pkgDir);
+    } else {
+      const target = join(pkgDir, meta.removed.file);
+      if (existsSync(target)) throw new Error("A file with that name exists again, so it can't be put back.");
+      mkdirSync(dirname(target), { recursive: true });
+      renameSync(join(dir, "files", "script"), target);
+      const entry = this.projects.find((p) => p.id === meta.project)?.entry;
+      if (entry) writeFileSync(entry, readFileSync(entry, "utf8").replace(/\n*$/, "\n") + meta.removed.line + "\n");
+    }
     rmSync(dir, { recursive: true, force: true });
     await this.rescan();
     if (meta.schedule?.enabled) this.scheduler.set(meta.script, meta.schedule.every, meta.schedule.params, true);
@@ -408,13 +455,9 @@ export class Engine {
     return r ? summarize(r) : null;
   }
 
-  newProject(name: string) {
-    const id = createProject(this.settings.workspace, name);
-    return this.rescan().then(() => id);
-  }
-
-  async newScript(project: string, file: string, description: string, harness?: string) {
-    const id = createScript(this.settings.workspace, project, file, description);
+  /** A new script: a new package of its own, holding it (its id is the package's). */
+  async newScript(name: string, description: string, harness?: string) {
+    const id = createPackage(this.settings.workspace, name, description);
     await this.rescan();
     const run = harness ? this.editWith(id, harness, description, true) : null;
     return { id, run };
@@ -425,19 +468,21 @@ export class Engine {
    * It shows as a run of the script (live steps, Stop, history). Returns the run id.
    */
   editWith(scriptId: string, harness: string, instructions: string, isNew = false) {
-    const file = scriptId;
+    const script = this.script(scriptId);
+    const ws = this.settings.workspace;
+    const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${script.project}/ (written in ${toPosix(relative(ws, script.file))})`;
     const runId = crypto.randomUUID();
     const prompt = `You are working in a Yenae Script workspace (a folder of small TypeScript scripts). Read AGENTS.md first: it explains defineScript, the form fields, ask and show.
 
 Task: ${instructions.trim() || "Improve this script."}
 
-Script file: ${file}
-${isNew ? "It holds a placeholder: replace it with the real script." : "Change that file."}
+The script is ${where}.
+${isNew ? "It holds a placeholder: replace it with the real script (keep the package layout)." : "Change it there."}
 
 Keep it minimal: do exactly what was asked, plus only what the task clearly can't do without. No extra features, options or settings that weren't asked for.
 People want to run it right away, without setting anything up. Only add a form field for something that truly differs from run to run (like which folder), and give every field a sensible default so Run works straight away. Pick good values yourself instead of asking for them.
 ${isNew ? "" : "Don't add new form fields or features unless the change asks for them.\n"}Give it a clear name, a one-line description in plain words, an icon, and plain labels on its fields (with units, like "Older than (days)").
-When it's written, if you have the yenae-script MCP tools (run_script, get_run), use them to run it once and check it works; fix it if not. If it needs an npm package, just import it, with a version when it matters (\`import { z } from "zod@4"\`): it's fetched on first run. Don't run bun add or create a package.json.
+When it's written, if you have the yenae-script MCP tools (run_script, get_run), use them to run it once and check it works; fix it if not. If it needs an npm package, add it with \`bun add <pkg>\` in the package folder.
 You are running in the background and nobody can approve requests, so use only the tools you already have: reading and editing files, bun, and the yenae-script tools.
 Don't ask the person questions: make sensible choices yourself and mention them at the end. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}"); it waits for their answer.
 The person using this app may not be technical. Finish with one or two plain sentences saying what the script does now.
@@ -471,8 +516,7 @@ The person using this app may not be technical. Finish with one or two plain sen
 
   /** Where a script's file is on disk, in the system's own form (for "Show in folder"). */
   scriptPath(scriptId: string) {
-    this.script(scriptId);
-    return insideWorkspace(this.settings.workspace, scriptId);
+    return this.script(scriptId).file;
   }
 }
 

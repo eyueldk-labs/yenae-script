@@ -117,21 +117,20 @@ export function NewScriptDialog({
 }) {
   const [name, setName] = useState("");
   const [what, setWhat] = useState("");
-  const [file, setFile] = useState("");
   const [harness, setHarness] = useState(preferredHarness(state.harnesses)?.id ?? "");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const agent = state.harnesses.find((h) => h.id === harness);
   // The file name follows the name unless the user typed one under "More options".
-  const fileName = file.trim() || name.trim();
+  const fileName = name.trim();
 
   const create = async () => {
     setBusy(true);
     setErr(null);
     try {
       if (agent) store.setHarness(agent.id);
-      // One file in the scripts folder; packages it imports are fetched on first run.
-      const { id, run } = await api.newScript("", fileName, what, agent?.id);
+      // A package of its own, named after it.
+      const { id, run } = await api.newScript(fileName, what, agent?.id);
       onCreated(id, !!run);
     } catch (e: any) {
       setErr(e.message);
@@ -185,10 +184,6 @@ export function NewScriptDialog({
                 </select>
               </div>
             )}
-            <div className="field">
-              <label htmlFor="ns-file">File name</label>
-              <input id="ns-file" placeholder={name ? `${name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-")}.ts` : "Made from the name"} value={file} onChange={(e) => setFile(e.target.value)} />
-            </div>
           </div>
         </details>
         {err && (

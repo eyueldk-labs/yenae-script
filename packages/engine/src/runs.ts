@@ -199,6 +199,7 @@ export class Runs {
       env: {
         ...process.env,
         YENAE_PARAMS: JSON.stringify(params),
+        YENAE_EXPORT: script.export,
         YENAE_RUN_ID: run.id,
         FORCE_COLOR: "0",
         NO_COLOR: "1",

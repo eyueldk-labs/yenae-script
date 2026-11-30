@@ -52,7 +52,7 @@ Unrelated to the Yenae bot platform. It shares no code, branding or assets with 
 
 ## Evidence on Hand
 
-- Example workspace: `examples/workspace` (`chrome-tools/update-extension.ts` mirrors an unpacked Chrome extension from a zip URL every 10 minutes; `demo/` has hello and disk-usage scripts).
+- Example workspace: `examples/workspace` (`chrome-tools` (its `src/scripts/update-extension.ts`) mirrors an unpacked Chrome extension from a zip URL every 10 minutes; `demo` exports hello and diskUsage).
 - App icon: `apps/desktop/src-tauri/icons/icon.svg`.
 - No users, testimonials, or release yet. Do not invent any.
 

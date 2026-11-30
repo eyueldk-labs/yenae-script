@@ -5,10 +5,8 @@
  * metadata (describe) or calls its `run` (run). Messages to the engine go over
  * Bun's IPC channel, so the script's stdout and stderr stay plain output.
  *
- * A script imports the SDK as \`@yenae/script\` (or the older \`yenae-script\`), which
- * needs no install: a plugin hands it the app's copy (YENAE_SDK). Other packages a
- * script imports are fetched by Bun on first use (\`--install=fallback\`), so a script
- * is one file with no package.json or node_modules.
+ * The script's package has @yenae/script as a dependency; the SDK is found by symbols, so
+ * any copy of it works.
  */
 import { pathToFileURL } from "node:url";
 import type { ToEngine, ToRunner } from "./protocol";
@@ -18,16 +16,9 @@ const DEFINITION = Symbol.for("yenae-script.definition");
 const HOST = Symbol.for("yenae-script.host");
 
 const [mode, scriptPath] = process.argv.slice(2);
+/** Which export to run (a package's entry can export several scripts). */
+const exportName = process.env.YENAE_EXPORT || "default";
 
-if (process.env.YENAE_SDK) {
-  const sdk = JSON.stringify(process.env.YENAE_SDK);
-  Bun.plugin({
-    name: "yenae-script-sdk",
-    setup(build) {
-      for (const name of ["@yenae/script", "yenae-script"]) build.module(name, () => ({ contents: `export * from ${sdk};`, loader: "ts" }));
-    },
-  });
-}
 const channel = (process as any).channel as { ref(): void; unref(): void } | undefined;
 
 function send(msg: ToEngine) {
@@ -68,11 +59,12 @@ process.on("message", (msg: ToRunner) => {
   },
 };
 
-function findDefinition(mod: Record<string, unknown>) {
-  const candidates = [mod.default, ...Object.values(mod)];
-  return candidates.find((v: any) => v && typeof v === "object" && v[DEFINITION]) as
-    | { meta: any; run: (p: Record<string, unknown>) => unknown }
-    | undefined;
+type Definition = { meta: any; run: (p: Record<string, unknown>) => unknown };
+const isDefinition = (v: any): v is Definition => !!v && typeof v === "object" && !!v[DEFINITION];
+
+/** Every script the entry exports: the default export and each named one. */
+function definitions(mod: Record<string, unknown>) {
+  return Object.entries(mod).filter((e): e is [string, Definition] => isDefinition(e[1]));
 }
 
 function toShow(result: unknown) {
@@ -90,44 +82,24 @@ function fail(e: unknown) {
   process.exitCode = 1;
 }
 
-/**
- * Fetches every package the script imports (also ones loaded inside run()) without running
- * any of it: resolving a package is enough for Bun to download it. So Run doesn't wait.
- */
-async function warm(path: string) {
-  const { readFileSync } = await import("node:fs");
-  const { dirname } = await import("node:path");
-  const loader = /\.[mc]?jsx?$/.test(path) ? "jsx" : "tsx";
-  const imports = new Bun.Transpiler({ loader }).scanImports(readFileSync(path, "utf8"));
-  const bare = [...new Set(imports.map((i) => i.path))].filter(
-    (p) => !/^(\.|\/|[a-zA-Z]:[\\/]|node:|bun:|bun$)/.test(p) && p !== "@yenae/script" && p !== "yenae-script",
-  );
-  for (const spec of bare) {
-    try {
-      Bun.resolveSync(spec, dirname(path));
-    } catch {}
-  }
-}
-
 async function main() {
-  if (!scriptPath || (mode !== "describe" && mode !== "run" && mode !== "warm")) {
-    console.error("usage: runner <describe|run|warm> <script>");
+  if (!scriptPath || (mode !== "describe" && mode !== "run")) {
+    console.error("usage: runner <describe|run> <entry>");
     process.exit(2);
   }
-  if (mode === "warm") return warm(scriptPath);
   if (mode === "describe") process.env.YENAE_DESCRIBE = "1";
 
   const mod = await import(pathToFileURL(scriptPath).href);
-  const def = findDefinition(mod);
 
   if (mode === "describe") {
-    send({ t: "meta", meta: def ? def.meta : null });
+    send({ t: "scripts", scripts: definitions(mod).map(([name, d]) => ({ export: name, meta: d.meta })) });
     // Don't wait for timers a script may have started at the top level.
     setTimeout(() => process.exit(0), 50);
     return;
   }
 
-  if (!def) return; // A plain script already ran when it was imported.
+  const def = mod[exportName];
+  if (!isDefinition(def)) throw new Error(`The package doesn't export a script called "${exportName}".`);
 
   const input = JSON.parse(process.env.YENAE_PARAMS || "{}");
   const values = coerce(def.meta.params ?? {}, input);

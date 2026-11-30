@@ -75,22 +75,23 @@ export function mcpTools(engine: Engine): Tool[] {
     {
       name: "read_file",
       description: "Read a file in the workspace. Path is relative to the workspace root.",
-      inputSchema: obj({ path: str("e.g. resize-images.ts") }, ["path"]),
+      inputSchema: obj({ path: str("e.g. photo-tools/src/scripts/resize.ts") }, ["path"]),
       call: ({ path }) => readFileSync(insideWorkspace(engine.settings.workspace, path), "utf8"),
     },
     {
       name: "write_file",
       description:
-        "Create or overwrite a file in the workspace. A script is one .ts file, e.g. resize-images.ts; packages it imports are fetched on first run (no package.json).",
+        "Create or overwrite a file in the workspace. Scripts live in packages (see the guide): a folder with package.json whose entry, src/index.ts, exports each script. After adding a script, export it from the entry.",
       inputSchema: obj({ path: str("Workspace-relative path"), content: str("Full file content") }, ["path", "content"]),
       call: async ({ path, content }) => {
-        if (/(^|[\\/])(node_modules|\.yenae)([\\/]|$)/.test(path)) throw new Error("That folder is managed by the app.");
+        if (/(^|[\\/])(node_modules|\.yenae)([\\/]|$)/.test(path) && !/^\.yenae[\\/]moves\.json$/.test(path)) throw new Error("That folder is managed by the app.");
         const abs = insideWorkspace(engine.settings.workspace, path);
         mkdirSync(dirname(abs), { recursive: true });
         writeFileSync(abs, content);
         await engine.rescan();
-        const s = engine.scripts.find((x) => x.id === path.replace(/\\/g, "/"));
-        return s ? { written: path, script: s.id, name: s.name, params: s.params, error: s.error } : { written: path };
+        // The scripts this file defines (or, for an entry, its package's scripts).
+        const hits = engine.scripts.filter((x) => x.file === abs || x.path === abs);
+        return hits.length ? { written: path, scripts: hits.map((x) => ({ id: x.id, name: x.name, params: x.params, error: x.error })) } : { written: path };
       },
     },
     {

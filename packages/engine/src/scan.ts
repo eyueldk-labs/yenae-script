@@ -1,46 +1,71 @@
-import { readdirSync, readFileSync, statSync, existsSync } from "node:fs";
-import { join, relative, basename, dirname, extname } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, extname, join, relative } from "node:path";
 import type { ScriptMeta } from "@yenae/script";
 import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
 import { ensureInstalled } from "./install";
 
+/**
+ * A package: a folder with a package.json, like any Node project. Its entry file (package.json
+ * "exports" or "main", else src/index.ts) exports the scripts.
+ */
 export interface Project {
-  /** Workspace-relative folder, e.g. "chrome-tools" or "work/reports". */
+  /** Workspace-relative folder, e.g. "photo-tools" or "work/reports". */
   id: string;
   dir: string;
   name: string;
-  scriptsDir: string;
-  /**
-   * A plain folder of single-file scripts (no package.json): its scripts are the files
-   * right in it, and what they import is fetched on first use.
-   */
-  loose?: boolean;
+  /** The entry file, or null when the package has none (then it has no scripts). */
+  entry: string | null;
 }
 
 export interface ScriptInfo {
-  /** Workspace-relative path: "chrome-tools/scripts/update-extension.ts". */
+  /** "photo-tools" for the package's default export, "photo-tools#rename" for a named one. */
   id: string;
+  /** The package's id. */
   project: string;
-  /** Sub-folder inside the project's scripts folder, "" at its root. */
-  folder: string;
+  /** The export it is: "default" or a name. */
+  export: string;
+  /** The package's entry file (what is imported to run it). */
   path: string;
+  /** The file where defineScript was called (for the editor and Show in folder). */
+  file: string;
   name: string;
   description?: string;
   params: ScriptMeta["params"];
   schedule?: ScriptMeta["schedule"];
-  /** No defineScript: runs as-is, no form. */
+  page?: unknown;
+  /** Always false now (every script is a defineScript); kept for the window. */
   plain: boolean;
   /** Icon name from defineScript, shown on the script's tile. */
   icon?: string;
-  /** The file calls ask.* itself, so a run can stop and wait for an answer. Helpers in lib/ aren't seen. */
+  /** The file calls ask.* itself, so a run can stop and wait for an answer. */
   asks: boolean;
   error?: string;
 }
 
-const SCRIPT_EXT = new Set([".ts", ".tsx", ".mts", ".js", ".mjs"]);
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "out", "coverage"]);
+const ENTRY_GUESSES = ["src/index.ts", "src/index.tsx", "index.ts", "index.tsx"];
 
+function readJson(path: string): any {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** package.json "exports" (".", or a plain string) or "main", else src/index.ts or index.ts. */
+export function findEntry(dir: string): string | null {
+  const pkg = readJson(join(dir, "package.json")) ?? {};
+  const ex = pkg.exports;
+  const fromExports = typeof ex === "string" ? ex : typeof ex?.["."] === "string" ? ex["."] : (ex?.["."]?.import ?? ex?.["."]?.default ?? ex?.import ?? ex?.default);
+  for (const rel of [fromExports, pkg.main, ...ENTRY_GUESSES]) {
+    if (typeof rel === "string" && existsSync(join(dir, rel))) return join(dir, rel);
+  }
+  return null;
+}
+
+/** Packages in the scripts folder (a package doesn't contain other packages). */
 export function findProjects(workspace: string, depth = 3): Project[] {
   const out: Project[] = [];
   const walk = (dir: string, d: number) => {
@@ -51,13 +76,9 @@ export function findProjects(workspace: string, depth = 3): Project[] {
       return;
     }
     if (dir !== workspace && entries.some((e) => e.isFile() && e.name === "package.json")) {
-      let pkg: any = {};
-      try {
-        pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-      } catch {}
-      const scriptsDir = join(dir, pkg?.yenae?.scripts ?? "scripts");
-      out.push({ id: toPosix(relative(workspace, dir)), dir, name: pkg.name ?? basename(dir), scriptsDir });
-      return; // a project doesn't contain other projects
+      const pkg = readJson(join(dir, "package.json")) ?? {};
+      out.push({ id: toPosix(relative(workspace, dir)), dir, name: pkg.name ?? basename(dir), entry: findEntry(dir) });
+      return;
     }
     if (d === 0) return;
     for (const e of entries) {
@@ -68,14 +89,12 @@ export function findProjects(workspace: string, depth = 3): Project[] {
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-const isScriptFile = (name: string) => SCRIPT_EXT.has(extname(name)) && !/\.(test|spec|d)\.[mc]?[tj]sx?$/.test(name) && !name.startsWith("_") && !name.startsWith(".");
-
 /**
- * Plain folders holding single-file scripts: the scripts folder itself and folders under it
- * that aren't packages (no package.json), skipping hidden ones, lib/ and node_modules.
+ * Scripts in an older layout that this app no longer reads: loose .ts files outside packages,
+ * and packages with a scripts/ folder but no entry. Your agent can convert them.
  */
-export function findLooseFolders(workspace: string, depth = 3): Project[] {
-  const out: Project[] = [];
+export function findLegacy(workspace: string): string[] {
+  const out: string[] = [];
   const walk = (dir: string, d: number) => {
     let entries;
     try {
@@ -83,61 +102,37 @@ export function findLooseFolders(workspace: string, depth = 3): Project[] {
     } catch {
       return;
     }
-    if (dir !== workspace && entries.some((e) => e.isFile() && e.name === "package.json")) return;
-    if (entries.some((e) => e.isFile() && isScriptFile(e.name))) {
-      const id = toPosix(relative(workspace, dir)) || ".";
-      out.push({ id, dir, name: id === "." ? "" : basename(dir), scriptsDir: dir, loose: true });
-    }
-    if (d === 0) return;
-    for (const e of entries) {
-      if (e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_") && e.name !== "lib" && !SKIP_DIRS.has(e.name)) walk(join(dir, e.name), d - 1);
-    }
-  };
-  walk(workspace, depth);
-  return out;
-}
-
-export function findScriptFiles(project: Project): string[] {
-  if (project.loose) {
-    try {
-      return readdirSync(project.dir, { withFileTypes: true })
-        .filter((e) => e.isFile() && isScriptFile(e.name))
-        .map((e) => join(project.dir, e.name))
-        .sort();
-    } catch {
-      return [];
-    }
-  }
-  const out: string[] = [];
-  const walk = (dir: string) => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
+    if (dir !== workspace && entries.some((e) => e.isFile() && e.name === "package.json")) {
+      if (!findEntry(dir) && existsSync(join(dir, "scripts"))) out.push(toPosix(relative(workspace, dir)) + "/");
       return;
     }
     for (const e of entries) {
-      if (e.name.startsWith(".") || e.name.startsWith("_")) continue;
       const p = join(dir, e.name);
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name) && e.name !== "lib") walk(p);
-      } else if (SCRIPT_EXT.has(extname(e.name)) && !/\.(test|spec|d)\.[mc]?[tj]sx?$/.test(e.name)) {
-        out.push(p);
-      }
+      if (e.isFile() && /\.[mc]?[tj]sx?$/.test(e.name) && !/\.d\.ts$/.test(e.name)) {
+        try {
+          if (/\bdefineScript\s*\(/.test(readFileSync(p, "utf8"))) out.push(toPosix(relative(workspace, p)));
+        } catch {}
+      } else if (e.isDirectory() && d > 0 && !e.name.startsWith(".") && !e.name.startsWith("_") && !SKIP_DIRS.has(e.name)) walk(p, d - 1);
     }
   };
-  walk(project.scriptsDir);
+  walk(workspace, 3);
   return out.sort();
 }
 
-/** "update-extension.ts" -> "Update extension" */
-function titleFromFile(file: string) {
-  const s = basename(file, extname(file)).replace(/[-_.]+/g, " ").trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
+export const scriptId = (project: string, exp: string) => (exp === "default" ? project : `${project}#${exp}`);
+
+/** "update-extension" -> "Update extension" */
+function titleFrom(s: string) {
+  const t = s.replace(/[-_.#]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
+  return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
 }
 
-export async function describe(path: string, cwd: string, timeoutMs = 20_000): Promise<ScriptMeta | null> {
-  const proc = Bun.spawn([...RUN_SCRIPT, "describe", path], {
+/** What a package's entry exports: each defineScript, with its form and the file it's in. */
+export type Described = { export: string; meta: ScriptMeta & { file?: string } }[];
+
+export async function describe(entry: string, cwd: string, timeoutMs = 20_000): Promise<Described> {
+  let scripts: Described | undefined;
+  const proc = Bun.spawn([...RUN_SCRIPT, "describe", entry], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -146,19 +141,42 @@ export async function describe(path: string, cwd: string, timeoutMs = 20_000): P
     windowsHide: true,
     env: { ...process.env, YENAE_DESCRIBE: "1" },
     ipc(msg: any) {
-      if (msg?.t === "meta") meta = msg.meta;
+      if (msg?.t === "scripts") scripts = msg.scripts;
     },
   } as any);
-  let meta: ScriptMeta | null | undefined;
   const timer = setTimeout(() => proc.kill(), timeoutMs);
   const [stderr] = await Promise.all([new Response(proc.stderr).text(), new Response(proc.stdout).text()]);
   const code = await proc.exited;
   clearTimeout(timer);
-  if (meta === undefined) {
-    const msg = stderr.trim().split("\n").slice(-6).join("\n") || `exit code ${code}`;
-    throw new Error(msg);
-  }
-  return meta;
+  if (scripts === undefined) throw new Error(stderr.trim().split("\n").slice(-6).join("\n") || `exit code ${code}`);
+  return scripts;
+}
+
+/** A version stamp for a package: any change to its files, package.json or lockfile changes it. */
+function packageStamp(dir: string) {
+  let latest = 0;
+  let count = 0;
+  const walk = (d: string) => {
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name.startsWith(".") || SKIP_DIRS.has(e.name)) continue;
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else {
+        count++;
+        try {
+          latest = Math.max(latest, statSync(p).mtimeMs);
+        } catch {}
+      }
+    }
+  };
+  walk(dir);
+  return `${latest}:${count}`;
 }
 
 /** A tiny concurrency limiter, so a big workspace doesn't spawn 100 processes at once. */
@@ -178,102 +196,73 @@ function limiter(n: number) {
 }
 const limit = limiter(4);
 
-/** Scripts whose packages were fetched ahead of a run, by file and version of the file. */
-const warmed = new Map<string, string>();
-
-/**
- * Fetches a script's packages in the background (once per version of the file), so its
- * first Run doesn't wait on downloads. Never holds up the scan.
- */
-function warmUp(path: string, stamp: string) {
-  if (warmed.get(path) === stamp) return;
-  warmed.set(path, stamp);
-  limit(async () => {
-    const proc = Bun.spawn([...RUN_SCRIPT, "warm", path], { cwd: dirname(path), env: { ...process.env }, stdout: "ignore", stderr: "ignore", stdin: "ignore", windowsHide: true } as any);
-    const t = setTimeout(() => proc.kill(), 120_000);
-    await proc.exited;
-    clearTimeout(t);
-  }).catch(() => {});
-}
+const ASKS = /\bask\s*\.\s*(?:text|select|confirm|file|folder)\s*\(/;
 
 export async function scanWorkspace(workspace: string, store: Store): Promise<{ projects: Project[]; scripts: ScriptInfo[] }> {
-  const projects = [...findProjects(workspace), ...findLooseFolders(workspace)];
+  const projects = findProjects(workspace);
   const scripts: ScriptInfo[] = [];
   await Promise.all(
-    projects.map(async (project) => {
-      const files = findScriptFiles(project);
-      // Install once per project before describing, so imports resolve.
-      let installError: string | undefined;
-      if (files.length) {
-        try {
-          await ensureInstalled(project.dir);
-        } catch (e: any) {
-          installError = `Install failed: ${e.message}`;
-        }
-      }
-      await Promise.all(
-        files.map((path) =>
-          limit(async () => {
-            const info: ScriptInfo = {
-              id: toPosix(relative(workspace, path)),
-              project: project.id,
-              folder: toPosix(relative(project.scriptsDir, dirname(path))).replace(/^\.$/, ""),
-              path,
-              name: titleFromFile(path),
-              params: {},
-              plain: true,
-              asks: false,
-            };
-            let source = "";
+    projects
+      .filter((p) => p.entry)
+      .map((project) =>
+        limit(async () => {
+          const entry = project.entry!;
+          // Install before describing, so imports resolve.
+          let installError: string | undefined;
+          try {
+            await ensureInstalled(project.dir);
+          } catch (e: any) {
+            installError = `Install failed: ${e.message}`;
+          }
+          const stamp = packageStamp(project.dir);
+          let described: Described;
+          const cached = store.cachedMeta(entry, stamp);
+          if (cached && Array.isArray(cached.meta)) described = cached.meta as Described;
+          else {
             try {
-              source = readFileSync(path, "utf8");
-            } catch {}
-            info.asks = /\bask\s*\.\s*(?:text|select|confirm|file|folder)\s*\(/.test(source);
-            try {
-              const f = statSync(path);
-              warmUp(path, `${f.mtimeMs}:${f.size}`);
-            } catch {}
-            if (!/\bdefineScript\s*\(/.test(source)) {
-              // Plain script: describing would run it, so read only a leading comment.
-              const m = /^\s*(?:\/\/\s*(.+)|\/\*\*?\s*\n?\s*\*?\s*(.+))/.exec(source);
-              const d = (m?.[1] ?? m?.[2])?.trim();
-              if (d && !d.startsWith("@")) info.description = d.replace(/\*\/$/, "").trim();
-              scripts.push(info);
+              described = await describe(entry, project.dir);
+              store.cacheMeta(entry, stamp, described);
+            } catch (e: any) {
+              // The package doesn't load: one card for it, saying why.
+              scripts.push({
+                id: project.id,
+                project: project.id,
+                export: "default",
+                path: entry,
+                file: entry,
+                name: titleFrom(basename(project.dir)),
+                params: {},
+                plain: false,
+                asks: false,
+                error: installError ?? e.message,
+              });
               return;
             }
-            info.plain = false;
-            const st = statSync(path);
-            const lock = ["bun.lock", "bun.lockb", "package.json"]
-              .map((f) => join(project.dir, f))
-              .filter(existsSync)
-              .map((f) => statSync(f).mtimeMs)
-              .join(",");
-            const stamp = `${st.mtimeMs}:${st.size}:${lock}`;
-            let meta: ScriptMeta | null;
-            const cached = store.cachedMeta(path, stamp);
-            if (cached) meta = cached.meta as ScriptMeta | null;
-            else {
-              try {
-                meta = await describe(path, project.dir);
-                store.cacheMeta(path, stamp, meta);
-              } catch (e: any) {
-                info.error = installError ?? e.message;
-                scripts.push(info);
-                return;
-              }
-            }
-            if (meta) {
-              info.name = meta.name || info.name;
-              info.description = meta.description;
-              if (typeof meta.icon === "string") info.icon = meta.icon;
-              info.params = meta.params ?? {};
-              info.schedule = meta.schedule;
-            } else info.plain = true;
-            scripts.push(info);
-          }),
-        ),
-      );
-    }),
+          }
+          for (const { export: exp, meta } of described) {
+            const file = meta.file && existsSync(meta.file) ? meta.file : entry;
+            let source = "";
+            try {
+              source = readFileSync(file, "utf8");
+            } catch {}
+            scripts.push({
+              id: scriptId(project.id, exp),
+              project: project.id,
+              export: exp,
+              path: entry,
+              file,
+              name: meta.name || titleFrom(exp === "default" ? basename(project.dir) : exp),
+              description: meta.description,
+              icon: typeof meta.icon === "string" ? meta.icon : undefined,
+              params: meta.params ?? {},
+              schedule: meta.schedule,
+              page: (meta as any).page,
+              plain: false,
+              asks: ASKS.test(source),
+            });
+          }
+        }),
+      ),
   );
   scripts.sort((a, b) => a.id.localeCompare(b.id));
   return { projects, scripts };
