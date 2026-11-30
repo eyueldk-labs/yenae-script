@@ -234,7 +234,7 @@ export function Show({ item }: { item: ShowItem }) {
 
 const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unknown) => void }) {
+export function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unknown) => void }) {
   const [text, setText] = useState(req.kind === "text" ? (req.default ?? "") : "");
   const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useEffect(() => input.current?.focus(), []);

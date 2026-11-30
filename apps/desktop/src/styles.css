@@ -646,3 +646,28 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 .page-title { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page-frame { flex: 1; width: 100%; border: 0; background: var(--bg); }
 .page-err { padding: 16px; margin: 0; }
+
+/* An agent's work as a conversation: messages, steps that fold open, questions, errors. */
+.transcript { display: flex; flex-direction: column; gap: 6px; }
+.tr-text { line-height: 1.5; }
+.tr-text .md > :first-child { margin-top: 0; }
+.tr-text .md > :last-child { margin-bottom: 0; }
+.tr-step-row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--muted); font-size: 12.5px; text-align: left; min-height: 0; }
+.tr-step-row:disabled { opacity: 1; cursor: default; }
+.tr-step-row > .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-chev { transition: transform 120ms; flex: none; }
+.tr-chev.open { transform: rotate(90deg); }
+.tr-detail { margin: 4px 0 2px; background: var(--code); padding: 8px 10px; border-radius: 8px; max-height: 260px; overflow: auto; font-size: 12px; }
+.tr-error { display: flex; flex-direction: column; gap: 4px; color: var(--bad); font-weight: 500; overflow-wrap: anywhere; }
+.tr-error > .row { display: flex; gap: 6px; align-items: flex-start; }
+.tr-error .tech { color: var(--text); font-weight: 400; }
+.tr-working { display: flex; align-items: center; gap: 8px; padding-top: 2px; }
+.tr-dots { display: inline-flex; gap: 3px; }
+.tr-dots i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: tr-blink 1.2s infinite ease-in-out; }
+.tr-dots i:nth-child(2) { animation-delay: 0.15s; }
+.tr-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes tr-blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .tr-dots i { animation: none; opacity: 0.6; } }
+/* The agent's words read as plain text, like a chat reply (no card around them). */
+.tr-text .result.md { background: none; border: 0; padding: 0; box-shadow: none; }
+.transcript .tr-text + .tr-step, .transcript .tr-step + .tr-text { margin-top: 4px; }

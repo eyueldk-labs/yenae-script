@@ -310,6 +310,13 @@ test.skipIf(process.platform === "win32")("the app chat runs the agent in the sc
     expect(chats.slice(0, 2).map((r) => r.params.task)).toEqual(["Run the first one", "How many scripts do I have?"]);
     expect(chats[0]!.params.conversation).toBe(first.conversation);
     expect(engine.runs.get(second.run)!.events.some((e: any) => e.t === "show" && e.item.markdown === "Done: 3 scripts.")).toBe(true);
+    // A follow-up change to a script continues the agent's last session on it.
+    const sid = engine.scripts.find((s) => !s.error)!.id;
+    expect((await engine.runs.whenDone(engine.editWith(sid, "claude", "Make it faster"))).status).toBe("ok");
+    expect((await engine.runs.whenDone(engine.editWith(sid, "claude", "And quieter"))).status).toBe("ok");
+    const edits = (await Bun.file(log).text()).trim().split("\n").slice(2);
+    expect(edits[0]).not.toContain("--resume");
+    expect(edits[1]).toContain("--resume sess-1");
   } finally {
     process.env.PATH = oldPath;
   }

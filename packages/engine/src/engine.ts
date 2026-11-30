@@ -9,7 +9,7 @@ import { addPackage, ensurePageDeps, missingPackage } from "./install";
 import { BUN, PAGEBUILD } from "./paths";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
-import { agentCommand, detectAgents } from "./agents";
+import { AGENTS, agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery, toPosix } from "./paths";
 import type { RunSource, RunSummary } from "./db";
@@ -565,7 +565,13 @@ You are running in the background and nobody can approve requests, so use only t
 Don't ask the person questions: make sensible choices yourself and mention them at the end. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}"); it waits for their answer.
 The person using this app may not be technical. Finish with one or two plain sentences saying what the script does now.
 `;
-    const { agent, argv, stdin } = agentCommand(harness, this.settings.workspace, prompt);
+    // A follow-up continues the last change's session (same agent, within a day), so the
+    // agent remembers what it did and why.
+    const last = isNew ? undefined : this.store.listRuns(scriptId, 50).find((r) => r.source === "agent");
+    const session =
+      last && typeof last.params.session === "string" && last.params.agent === agentShort(harness) && Date.now() - last.startedAt < 86_400_000 ? last.params.session : undefined;
+    const { agent, argv, stdin } = agentCommand(harness, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
+    if (this.store.listRuns(scriptId, 20).some((r) => r.source === "agent" && (r.status === "running" || r.status === "waiting"))) throw new Error("Wait until the current change is done.");
     const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, instructions.trim() || "Improve this script.", runId);
     // The agent changed files: pick them up when it's done.
     this.runs.whenDone(run.id).then(() => this.rescan());
@@ -649,3 +655,5 @@ function summarize(r: RunSummary & { events?: unknown; pendingAsk?: unknown }): 
   const { events, ...rest } = r;
   return rest;
 }
+
+const agentShort = (id: string) => AGENTS.find((a) => a.id === id)?.short;

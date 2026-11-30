@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronLeft, MessageSquarePlus, X } from "lucide-react";
 import type { Api, RunDetail, RunSummary, State } from "./api";
-import { RunOutput } from "./Output";
+import { Transcript } from "./Transcript";
 import { preferredHarness } from "./Dialogs";
 import { isLive } from "./fmt";
 
@@ -127,7 +127,7 @@ export function ChatPanel({
           <div key={t.id} className="chat-turn">
             <div className="chat-you">{String(t.params.task ?? "")}</div>
             {"events" in t ? (
-              <RunOutput run={t as RunDetail} onAnswer={(id, v) => api.answer(t.id, id, v).catch((e) => setErr(e.message))} />
+              <Transcript run={t as RunDetail} onAnswer={(id, v) => api.answer(t.id, id, v).catch((e) => setErr(e.message))} />
             ) : (
               <p className="muted small">Loading…</p>
             )}

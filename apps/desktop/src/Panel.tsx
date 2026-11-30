@@ -4,6 +4,7 @@ import type { Api, Layout, LayoutItem, RunDetail, RunSummary, Script, State } fr
 import { folderWith, toggleInFolder } from "./layoutOps";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
+import { Transcript } from "./Transcript";
 import { modalOpen, preferredHarness } from "./Dialogs";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
@@ -257,9 +258,14 @@ export function Panel({
                     )}
                   </div>
                 )}
-                {!isLive(run) && agentOf(run) && <div className="run-with muted small">Asked: {String(run.params.task ?? "")}</div>}
+                {agentOf(run) && (
+                  <>
+                    <div className="chat-you">{String(run.params.task ?? "")}</div>
+                    <Transcript run={run} onAnswer={(id, v) => api.answer(run.id, id, v).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
+                  </>
+                )}
                 {!isLive(run) && !agentOf(run) && run.status !== "failed" && Object.keys(run.params).length > 0 && <div className="run-with muted small">With {fmtParams(run.params, script.params)}</div>}
-                <RunOutput
+                {!agentOf(run) && <RunOutput
                   key={run.id}
                   run={run}
                   onAnswer={(id, v) => api.answer(run.id, id, v).catch((e) => setMsg({ text: e.message, tone: "bad" }))}
@@ -288,7 +294,7 @@ export function Panel({
                       </div>
                     )
                   }
-                />
+                />}
               </section>
   );
 
@@ -600,14 +606,15 @@ export function Panel({
                       {liveAgent.status === "waiting" ? `${agentOf(liveAgent)} has a question` : `${agentOf(liveAgent)} is changing this script`}
                     </div>
                     <div className="muted small">
-                      {String(liveAgent.params.task ?? "")} · started {fmtAgo(liveAgent.startedAt)}
+                      Started {fmtAgo(liveAgent.startedAt)}
                     </div>
                   </div>
                   <button className="stop small-btn" onClick={() => api.stop(liveAgent.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
                     Stop
                   </button>
                 </div>
-                <RunOutput run={liveAgent} onAnswer={(id, v) => api.answer(liveAgent.id, id, v).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
+                <div className="chat-you">{String(liveAgent.params.task ?? "")}</div>
+                <Transcript run={liveAgent} onAnswer={(id, v) => api.answer(liveAgent.id, id, v).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
               </section>
             )}
             {changeRun ? (
