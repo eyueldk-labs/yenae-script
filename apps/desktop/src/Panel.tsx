@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, X } from "lucide-react";
+import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
 import type { Api, Layout, LayoutItem, RunDetail, RunSummary, Script, State } from "./api";
 import { folderWith, toggleInFolder } from "./layoutOps";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
-import { Transcript } from "./Transcript";
+import { Thread, Transcript } from "./Transcript";
 import { modalOpen, preferredHarness } from "./Dialogs";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
@@ -76,8 +76,6 @@ export function Panel({
   const [tab, setTab] = useState<Tab>(
     () => opening.tab ?? (Object.values(runs).some((r) => r.script === script.id && r.source === "agent" && isLive(r)) ? "changes" : "run"),
   );
-  // A past change opened from Changes.
-  const [changeRun, setChangeRun] = useState<string | null>(null);
   // A run opened from History shows there, with a way back to the list.
   const [histRun, setHistRun] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg | null>(null);
@@ -120,7 +118,6 @@ export function Panel({
   useEffect(() => {
     if (!liveAgent) {
       loadHistory();
-      if (wasAgent.current) setChangeRun(wasAgent.current);
     }
     wasAgent.current = liveAgent?.id;
   }, [liveAgent?.id]);
@@ -141,7 +138,7 @@ export function Panel({
 
   // Load a finished run's output when it's shown but not in memory.
   useEffect(() => {
-    for (const id of [runId, histRun, changeRun]) {
+    for (const id of [runId, histRun]) {
       if (id && (!runs[id] || (runs[id]!.events.length === 0 && !isLive(runs[id]!)))) {
         api
           .getRun(id)
@@ -149,7 +146,7 @@ export function Panel({
           .catch(() => {});
       }
     }
-  }, [runId, histRun, changeRun]);
+  }, [runId, histRun]);
 
   const start = async (params = values) => {
     const miss = missing(script.params, params);
@@ -233,7 +230,10 @@ export function Panel({
   ];
 
   const runsOnly = history.filter((h) => h.source !== "agent");
-  const changes = history.filter((h) => h.source === "agent" && h.id !== liveAgent?.id);
+  // Every change to the script as one conversation, oldest first (the last 20).
+  const thread = [...history.filter((h) => h.source === "agent" && h.id !== liveAgent?.id), ...(liveAgent ? [liveAgent] : [])]
+    .sort((a, b) => a.startedAt - b.startedAt)
+    .slice(-20);
   const plain = params.filter(([, p]) => !p.secret);
   const isOld = (r: RunDetail) => !isLive(r) && r.source !== "agent" && plain.length > 0 && JSON.stringify(plain.map(([k]) => r.params[k])) !== JSON.stringify(plain.map(([k]) => values[k]));
 
@@ -407,7 +407,6 @@ export function Panel({
             onClick={() => {
               setTab(id);
               if (id === "history") setHistRun(null);
-              if (id === "changes") setChangeRun(null);
             }}
             onKeyDown={(e) => {
               const order: Tab[] = ["run", "history", "schedule", "changes"];
@@ -597,59 +596,10 @@ export function Panel({
 
         {tab === "changes" && (
           <div role="tabpanel" id="panel-changes" aria-labelledby="tab-changes">
-            {liveAgent && (
-              <section className="run-output" aria-label="Change in progress">
-                <div className="live-bar">
-                  <span className={`dot ${liveAgent.status}`} aria-hidden />
-                  <div className="grow">
-                    <div className="live-status" role="status">
-                      {liveAgent.status === "waiting" ? `${agentOf(liveAgent)} has a question` : `${agentOf(liveAgent)} is changing this script`}
-                    </div>
-                    <div className="muted small">
-                      Started {fmtAgo(liveAgent.startedAt)}
-                    </div>
-                  </div>
-                  <button className="stop small-btn" onClick={() => api.stop(liveAgent.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
-                    Stop
-                  </button>
-                </div>
-                <div className="chat-you">{String(liveAgent.params.task ?? "")}</div>
-                <Transcript run={liveAgent} onAnswer={(id, v) => api.answer(liveAgent.id, id, v).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
-              </section>
-            )}
-            {changeRun ? (
-              <>
-                <button className="ib back-link hist-back" onClick={() => setChangeRun(null)}>
-                  <ChevronLeft size={18} aria-hidden />
-                  All changes
-                </button>
-                {runs[changeRun] ? result(runs[changeRun]!, () => setChangeRun(null)) : <p className="muted small">Loading…</p>}
-              </>
+            {thread.length === 0 ? (
+              <p className="muted small">{agent ? "Say what to change in the box below." : "No changes yet."}</p>
             ) : (
-              <>
-                {!liveAgent && changes.length === 0 && (
-                  <p className="muted small">{agent ? "No changes yet. Describe one in the box below." : "No changes yet."}</p>
-                )}
-                {changes.length > 0 && (
-                  <ul className="hist">
-                    {changes.map((h) => (
-                      <li key={h.id}>
-                        <button className="hist-row" onClick={() => setChangeRun(h.id)}>
-                          <span className={`dot ${h.status}`} aria-hidden />
-                          <span className="hist-main">
-                            <span className="hist-line">
-                              <span className="hist-status">{runLabel(h)}</span>
-                              <span className="hist-meta">{fmtAgo(h.startedAt)}</span>
-                            </span>
-                            <span className="hist-params">{String(h.params.task ?? "")}</span>
-                          </span>
-                          <ChevronRight size={16} className="hist-chev" aria-hidden />
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </>
+              <Thread api={api} turns={thread} runs={runs} setRuns={setRuns} onError={(text) => setMsg({ text, tone: "bad" })} />
             )}
           </div>
         )}
@@ -677,18 +627,17 @@ export function Panel({
       </div>
 
       {/* Change it by saying what should be different: the quickest way to tweak a script. */}
-      {agent && !liveAgent && (
+      {agent && (
         <form
           className="ask-bar"
           onSubmit={async (e) => {
             e.preventDefault();
             const what = change.trim();
-            if (!what || asking) return;
+            if (!what || asking || liveAgent) return;
             setAsking(true);
             try {
               await api.editWith(script.id, agent.id, what);
               setChange("");
-              setChangeRun(null);
               setTab("changes");
             } catch (err: any) {
               setMsg({ text: err.message, tone: "bad" });
@@ -701,7 +650,7 @@ export function Panel({
             rows={1}
             value={change}
             aria-label={`Ask ${short(agent.name)} to change this script`}
-            placeholder={`Ask ${short(agent.name)} to change it…`}
+            placeholder={liveAgent ? `${short(agent.name)} is working…` : `Ask ${short(agent.name)} to change it…`}
             onChange={(e) => {
               setChange(e.target.value);
               e.target.style.height = "auto";
@@ -714,9 +663,15 @@ export function Panel({
               }
             }}
           />
-          <button className="primary send-btn" type="submit" disabled={!change.trim() || asking} aria-label="Send" title="Send (Enter)">
-            <ArrowUp size={17} />
-          </button>
+          {liveAgent ? (
+            <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => api.stop(liveAgent.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
+              <Square size={13} fill="currentColor" />
+            </button>
+          ) : (
+            <button className="primary send-btn" type="submit" disabled={!change.trim() || asking} aria-label="Send" title="Send (Enter)">
+              <ArrowUp size={17} />
+            </button>
+          )}
         </form>
       )}
     </aside>

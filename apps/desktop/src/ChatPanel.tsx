@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronLeft, MessageSquarePlus, X } from "lucide-react";
+import { ArrowUp, ChevronLeft, MessageSquarePlus, Square, X } from "lucide-react";
 import type { Api, RunDetail, RunSummary, State } from "./api";
-import { Transcript } from "./Transcript";
+import { Thread } from "./Transcript";
 import { preferredHarness } from "./Dialogs";
 import { isLive } from "./fmt";
 
@@ -36,7 +36,6 @@ export function ChatPanel({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const body = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
   const load = () => api.runs(CHAT).then(setHistory).catch(() => {});
@@ -54,26 +53,11 @@ export function ChatPanel({
     .sort((a, b) => a.startedAt - b.startedAt);
   const working = turns.some(isLive);
 
-  // Load a finished message's output when it isn't in memory yet.
-  useEffect(() => {
-    for (const t of turns)
-      if (!("events" in t) || ((t as RunDetail).events.length === 0 && !isLive(t)))
-        api
-          .getRun(t.id)
-          .then((r) => setRuns((p) => (p[r.id] && p[r.id]!.events.length > r.events.length ? p : { ...p, [r.id]: r })))
-          .catch(() => {});
-  }, [turns.map((t) => t.id).join()]);
-
   // A reply ending refreshes the list of messages.
   const workingKey = turns.filter(isLive).map((t) => t.id).join();
   useEffect(() => {
     if (!workingKey) load();
   }, [workingKey]);
-
-  // Follow the conversation as it grows.
-  useEffect(() => {
-    body.current?.scrollTo({ top: body.current.scrollHeight });
-  }, [turns.length, turns[turns.length - 1] && "events" in turns[turns.length - 1]! ? (turns[turns.length - 1] as RunDetail).events.length : 0]);
 
   const send = async () => {
     const message = text.trim();
@@ -112,7 +96,7 @@ export function ChatPanel({
         <p className="desc">{agent ? `${agent.short} can run, schedule, change and write your scripts.` : "Install Claude Code, Codex, Gemini CLI or OpenCode to use the assistant."}</p>
       </header>
 
-      <div className="panel-body chat-body" ref={body}>
+      <div className="panel-body chat-body">
         {turns.length === 0 && agent && (
           <div className="chat-empty muted">
             <p>Try:</p>
@@ -123,21 +107,7 @@ export function ChatPanel({
             ))}
           </div>
         )}
-        {turns.map((t) => (
-          <div key={t.id} className="chat-turn">
-            <div className="chat-you">{String(t.params.task ?? "")}</div>
-            {"events" in t ? (
-              <Transcript run={t as RunDetail} onAnswer={(id, v) => api.answer(t.id, id, v).catch((e) => setErr(e.message))} />
-            ) : (
-              <p className="muted small">Loading…</p>
-            )}
-            {isLive(t) && (
-              <button className="stop small-btn" onClick={() => api.stop(t.id).catch(() => {})}>
-                Stop
-              </button>
-            )}
-          </div>
-        ))}
+        <Thread api={api} turns={turns} runs={runs} setRuns={setRuns} onError={setErr} />
         {err && (
           <div className="msg bad" role="alert">
             {err}
@@ -171,9 +141,15 @@ export function ChatPanel({
               }
             }}
           />
-          <button className="primary send-btn" type="submit" disabled={!text.trim() || busy || working} aria-label="Send" title="Send (Enter)">
-            <ArrowUp size={17} />
-          </button>
+          {working ? (
+            <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => turns.filter(isLive).forEach((t) => api.stop(t.id).catch(() => {}))}>
+              <Square size={13} fill="currentColor" />
+            </button>
+          ) : (
+            <button className="primary send-btn" type="submit" disabled={!text.trim() || busy} aria-label="Send" title="Send (Enter)">
+              <ArrowUp size={17} />
+            </button>
+          )}
         </form>
       )}
     </aside>

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronRight, CircleAlert, FileDiff, Terminal, Wrench } from "lucide-react";
-import type { RunDetail, RunEvent } from "./api";
+import type { Api, RunDetail, RunEvent, RunSummary } from "./api";
 import { AskCard, Show, plainError } from "./Output";
-import { isLive } from "./fmt";
+import { fmtDur, isLive } from "./fmt";
 
 /**
  * What an agent did, as a conversation (the way AI chat apps show it): its messages, each
@@ -138,7 +138,7 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
         <>
           <button type="button" className="tr-fold small" aria-expanded={open} onClick={() => setOpen(!open)}>
             <ChevronRight size={14} className={`tr-chev ${open ? "open" : ""}`} aria-hidden />
-            {live ? (steps === 1 ? "1 earlier step" : `${steps || folded.length} earlier steps`) : steps === 0 ? "What it said" : steps === 1 ? "1 step" : `${steps} steps`}
+            {live ? (steps === 1 ? "1 earlier step" : `${steps || folded.length} earlier steps`) : `Worked for ${fmtDur(Math.max(0, (run.endedAt ?? run.startedAt) - run.startedAt))}`}
           </button>
           {open && <div className="tr-folded">{folded.map(render)}</div>}
         </>
@@ -154,6 +154,74 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
           {run.status === "waiting" ? "Waiting for your answer" : "Working"}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * A conversation with the agent: each message you sent, then what it did and said. Follows
+ * the newest reply as it grows, unless you scrolled up to read.
+ */
+export function Thread({
+  api,
+  turns,
+  runs,
+  setRuns,
+  onError,
+}: {
+  api: Api;
+  /** The runs that make up the conversation, oldest first. */
+  turns: (RunSummary | RunDetail)[];
+  runs: Record<string, RunDetail>;
+  setRuns: React.Dispatch<React.SetStateAction<Record<string, RunDetail>>>;
+  onError: (message: string) => void;
+}) {
+  const end = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const shown = turns.map((t) => runs[t.id] ?? t);
+
+  // Load a finished message's details when they aren't in memory yet.
+  useEffect(() => {
+    for (const t of shown)
+      if (!("events" in t) || ((t as RunDetail).events.length === 0 && !isLive(t)))
+        api
+          .getRun(t.id)
+          .then((r) => setRuns((p) => (p[r.id] && p[r.id]!.events.length > r.events.length ? p : { ...p, [r.id]: r })))
+          .catch(() => {});
+  }, [shown.map((t) => t.id).join()]);
+
+  // Keep the newest message in view as the thread grows (loading, streaming), unless the
+  // person scrolled up to read.
+  useEffect(() => {
+    const scroller = end.current?.closest(".panel-body");
+    const thread = end.current?.parentElement;
+    if (!scroller || !thread) return;
+    const atEnd = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+    // Only the person scrolling stops it following (not the thread growing under them).
+    const byHand = () => requestAnimationFrame(() => (following.current = atEnd()));
+    const onScroll = () => atEnd() && (following.current = true);
+    const follow = () => following.current && scroller.scrollTo({ top: scroller.scrollHeight });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    for (const e of ["wheel", "touchmove", "keydown"]) scroller.addEventListener(e, byHand, { passive: true });
+    const ro = new ResizeObserver(follow);
+    ro.observe(thread);
+    follow();
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      for (const e of ["wheel", "touchmove", "keydown"]) scroller.removeEventListener(e, byHand);
+      ro.disconnect();
+    };
+  }, []);
+
+  return (
+    <div className="thread">
+      {shown.map((t) => (
+        <div key={t.id} className="chat-turn">
+          <div className="chat-you">{String(t.params.task ?? "")}</div>
+          {"events" in t ? <Transcript run={t as RunDetail} onAnswer={(id, v) => api.answer(t.id, id, v).catch((e) => onError(e.message))} /> : <p className="muted small">Loading…</p>}
+        </div>
+      ))}
+      <div ref={end} />
     </div>
   );
 }
