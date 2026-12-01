@@ -60,7 +60,7 @@ export interface RunSummary {
   id: string;
   script: string;
   params: Record<string, unknown>;
-  source: "manual" | "schedule" | "mcp" | "agent" | "startup";
+  source: "manual" | "schedule" | "mcp" | "agent" | "startup" | "always";
   status: RunStatus;
   exitCode: number | null;
   error: string | null;
@@ -105,6 +105,8 @@ export interface State {
   harnesses: Harness[];
   /** Scripts that run when the computer starts. */
   startup: string[];
+  /** Scripts kept running: started with the app and again whenever they stop. */
+  alwaysOn: string[];
   /** Named sets of values saved for a script. */
   presets: Record<string, Preset[]>;
   /** Scripts that moved to packages of their own (old id -> new id). */
@@ -227,6 +229,7 @@ export class Api {
   };
   savePresets = (script: string, presets: Preset[]) => this.req<{ presets: Preset[] }>("/api/presets", { script, presets });
   setStartup = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/startup", { script, on, params });
+  setAlwaysOn = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/always-on", { script, on, params });
 
   listen(onMsg: (m: ServerMsg) => void, onStatus: (up: boolean) => void) {
     let ws: WebSocket | null = null;

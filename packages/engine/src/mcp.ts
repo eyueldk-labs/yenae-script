@@ -60,6 +60,7 @@ export function mcpTools(engine: Engine): Tool[] {
         await engine.scanning;
         const q = (query ?? "").toLowerCase();
         const schedules = engine.store.schedules();
+        const alwaysOn = engine.alwaysOnScripts();
         return engine.scripts
           .filter((s) => !q || `${s.id} ${s.name} ${s.description ?? ""}`.toLowerCase().includes(q))
           .map((s) => ({
@@ -69,6 +70,7 @@ export function mcpTools(engine: Engine): Tool[] {
             params: s.params,
             error: s.error,
             schedule: schedules.find((x) => x.script === s.id) ?? null,
+            alwaysOn: alwaysOn.includes(s.id),
           }));
       },
     },
@@ -185,6 +187,19 @@ export function mcpTools(engine: Engine): Tool[] {
         ["script", "every", "enabled"],
       ),
       call: ({ script, every, enabled, params }) => engine.setSchedule(script, every, params ?? {}, enabled),
+    },
+    {
+      name: "set_always_on",
+      description: "Keep a script running: it starts now and with the app, and starts again whenever it stops. Set on false to stop it and turn this off.",
+      inputSchema: obj(
+        {
+          script: str("Script path"),
+          on: { type: "boolean" },
+          params: { type: "object", description: "Param values it runs with" },
+        },
+        ["script", "on"],
+      ),
+      call: ({ script, on, params }) => (engine.setAlwaysOn(script, on, params ?? {}), { ok: true, alwaysOn: on }),
     },
   ];
 }

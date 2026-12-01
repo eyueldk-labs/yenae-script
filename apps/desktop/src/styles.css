@@ -686,3 +686,14 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 .transcript .tr-text { margin: 4px 0; }
 .stop-btn { background: var(--text); color: var(--bg); border: 0; }
 .stop-btn:hover { opacity: 0.85; }
+
+/* Always on: a switch under the script's name. */
+.always-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.switch { display: inline-flex; align-items: center; gap: 8px; background: none; border: 0; padding: 0; min-height: 0; font: inherit; font-weight: 500; color: var(--text); cursor: pointer; }
+.switch-knob { position: relative; width: 32px; height: 18px; border-radius: 9px; background: var(--line); transition: background 120ms; flex: none; }
+.switch-knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: transform 120ms; }
+.switch[aria-checked="true"] .switch-knob { background: var(--brand); }
+.switch[aria-checked="true"] .switch-knob::after { transform: translateX(14px); }
+.switch:focus-visible .switch-knob { outline: 2px solid var(--ring, var(--brand)); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .switch-knob, .switch-knob::after { transition: none; } }
+.switch:hover, .switch:active { background: none; }

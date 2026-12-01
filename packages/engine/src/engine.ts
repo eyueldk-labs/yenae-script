@@ -116,6 +116,85 @@ export class Engine {
     this.openWorkspace();
     this.scheduler.start();
     this.runAtStartup().catch(() => {});
+    this.startAlwaysOn().catch(() => {});
+  }
+
+  // ---- always on: started with the app, started again whenever it stops ----
+  private closing = false;
+  /** Runs the engine stopped itself (turned off, restarted after a change): not the person's Stop. */
+  private ownStops = new Set<string>();
+  /** Quick exits in a row per script, to wait longer between tries. */
+  private quickExits = new Map<string, number>();
+  private get alwaysOnPath() {
+    return join(this.dataDir, "always-on.json");
+  }
+  private readAlwaysOn(): Record<string, Record<string, unknown>> {
+    try {
+      return JSON.parse(readFileSync(this.alwaysOnPath, "utf8")) ?? {};
+    } catch {
+      return {};
+    }
+  }
+  alwaysOnScripts() {
+    return Object.keys(this.readAlwaysOn());
+  }
+
+  /** Turns a script's always-on on (starting it now) or off (stopping it). */
+  setAlwaysOn(script: string, on: boolean, params: Record<string, unknown> = {}) {
+    if (on) {
+      const s = this.script(script);
+      if (s.error) throw new Error(`Can't run ${s.name}: ${s.error}`);
+    }
+    const all = this.readAlwaysOn();
+    if (on) all[script] = params;
+    else delete all[script];
+    writeFileSync(this.alwaysOnPath, JSON.stringify(all, null, 2));
+    this.quickExits.delete(script);
+    if (on) this.keepOn(script);
+    else for (const r of this.runs.live.values()) if (r.script === script && r.source !== "agent") this.stopOwn(r.id);
+    for (const l of this.changeListeners) l();
+  }
+
+  private stopOwn(runId: string) {
+    this.ownStops.add(runId);
+    this.runs.stop(runId);
+  }
+
+  private async startAlwaysOn() {
+    await this.scanning?.catch(() => {});
+    for (const script of this.alwaysOnScripts()) this.keepOn(script);
+  }
+
+  /** Starts an always-on script if it isn't running, and starts it again when it ends. */
+  private keepOn(script: string) {
+    const params = this.readAlwaysOn()[script];
+    if (!params || this.closing || this.runs.isRunning(script) || !this.scripts.some((x) => x.id === script)) return;
+    let run;
+    try {
+      run = this.run(script, params, "always");
+    } catch {
+      return;
+    }
+    this.runs.whenDone(run.id).then((r) => {
+      const own = this.ownStops.delete(run.id);
+      if (this.closing || !this.readAlwaysOn()[script]) return;
+      // The person pressed Stop: that turns it off.
+      if (r.status === "stopped" && !own) return this.setAlwaysOn(script, false);
+      // Ended quickly: wait longer each time (5 s up to 5 min), so a script that can't stay up
+      // doesn't loop. One that ran a while starts again at once.
+      const ranLong = (r.endedAt ?? Date.now()) - r.startedAt > 60_000;
+      const n = ranLong ? 0 : (this.quickExits.get(script) ?? 0) + 1;
+      this.quickExits.set(script, n);
+      setTimeout(() => this.keepOn(script), n === 0 ? 1000 : Math.min(300_000, 5000 * 2 ** (n - 1)));
+    });
+  }
+
+  /** After its files changed, an always-on script starts again with the new code. */
+  private restartAlwaysOn(script: string) {
+    if (!this.readAlwaysOn()[script]) return;
+    const live = [...this.runs.live.values()].find((r) => r.script === script && r.source !== "agent");
+    if (live) this.stopOwn(live.id);
+    else this.keepOn(script);
   }
 
   // ---- presets: named sets of values a person saved for a script ----
@@ -196,6 +275,7 @@ export class Engine {
   }
 
   stop() {
+    this.closing = true;
     this.scheduler.stop();
     this.runs.stopAll();
     this.watcher?.close();
@@ -320,6 +400,7 @@ export class Engine {
       live: [...this.runs.live.keys()].map((id) => this.runs.get(id)),
       harnesses: detectAgents(),
       startup: this.startupScripts(),
+      alwaysOn: this.alwaysOnScripts(),
       // Scripts that moved to packages of their own, so the window can carry over what it remembers.
       moved: (this.store.getValue("moved") as Record<string, string> | null) ?? {},
       // Scripts in an older layout this app no longer reads: "Update my scripts" converts them.
@@ -363,6 +444,7 @@ export class Engine {
     this.script(scriptId);
     writeFileSync(this.script(scriptId).file, text);
     await this.rescan();
+    this.restartAlwaysOn(scriptId);
     return { error: this.scripts.find((x) => x.id === scriptId)?.error ?? null };
   }
 
@@ -395,6 +477,8 @@ export class Engine {
       lines.splice(at, 1);
       writeFileSync(script.path, lines.join("\n"));
     }
+    const alwaysOn = this.readAlwaysOn()[scriptId] ?? null;
+    if (alwaysOn) this.setAlwaysOn(scriptId, false);
     for (const r of [...this.runs.live.values()]) if (r.script === scriptId) this.runs.stop(r.id);
     const schedule = this.store.schedules().find((x) => x.script === scriptId) ?? null;
     if (schedule?.enabled) this.scheduler.set(scriptId, schedule.every, schedule.params, false);
@@ -407,7 +491,7 @@ export class Engine {
     mkdirSync(join(dir, "files"), { recursive: true });
     if (alone) renameSync(project.dir, join(dir, "files", "package"));
     else renameSync(script.file, join(dir, "files", "script"));
-    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, presets, layout: this.layout() }, null, 2));
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, alwaysOn, presets, layout: this.layout() }, null, 2));
     await this.rescan();
     return trashId;
   }
@@ -422,6 +506,7 @@ export class Engine {
       removed: { file: string; line: string } | null;
       schedule: ScheduleRow | null;
       startup?: Record<string, unknown> | null;
+      alwaysOn?: Record<string, unknown> | null;
       presets?: Preset[];
       layout: Layout;
     };
@@ -441,6 +526,7 @@ export class Engine {
     await this.rescan();
     if (meta.schedule?.enabled) this.scheduler.set(meta.script, meta.schedule.every, meta.schedule.params, true);
     if (meta.startup) this.setStartup(meta.script, true, meta.startup);
+    if (meta.alwaysOn) this.setAlwaysOn(meta.script, true, meta.alwaysOn);
     if (meta.presets?.length) this.setPresets(meta.script, meta.presets);
     this.saveLayout(meta.layout);
     return meta.script;
@@ -501,7 +587,7 @@ export class Engine {
       : "";
     const prompt = `You are the assistant inside Yenae Script, an app that runs the person's small TypeScript scripts. You are working in their scripts folder. Read AGENTS.md there for how scripts are written (packages, defineScript).
 
-Do what they ask using the yenae-script tools (list_scripts, run_script, get_run, answer_question, stop_run, list_runs, set_schedule, read_file, write_file) and by editing files in the scripts folder. To change or add a script, edit its package's files (keep the package layout); add npm packages with \`bun add\` in the package folder.
+Do what they ask using the yenae-script tools (list_scripts, run_script, get_run, answer_question, stop_run, list_runs, set_schedule, set_always_on, read_file, write_file) and by editing files in the scripts folder. To change or add a script, edit its package's files (keep the package layout); add npm packages with \`bun add\` in the package folder.
 Keep scripts minimal: exactly what was asked, with sensible defaults and no extra settings.
 You are running in the background and nobody can approve requests, so use only the tools you already have. Don't ask questions: make sensible choices and say what you chose. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}").
 Answer briefly, in plain words: the person may not be technical.
@@ -573,8 +659,11 @@ The person using this app may not be technical. Finish with one or two plain sen
     const { agent, argv, stdin } = agentCommand(harness, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
     if (this.store.listRuns(scriptId, 20).some((r) => r.source === "agent" && (r.status === "running" || r.status === "waiting"))) throw new Error("Wait until the current change is done.");
     const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, instructions.trim() || "Improve this script.", runId);
-    // The agent changed files: pick them up when it's done.
-    this.runs.whenDone(run.id).then(() => this.rescan());
+    // The agent changed files: pick them up when it's done (an always-on script restarts on them).
+    this.runs.whenDone(run.id).then(async () => {
+      await this.rescan();
+      this.restartAlwaysOn(scriptId);
+    });
     return run.id;
   }
 

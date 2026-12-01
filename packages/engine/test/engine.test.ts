@@ -352,3 +352,30 @@ export default defineScript({
   await engine.runs.whenDone(run.id);
   expect(engine.runs.pageState.get("pg")).toBe("updated");
 }, 180_000);
+
+test("an always-on script starts, starts again when it ends, and Stop turns it off", async () => {
+  const ws = engine.settings.workspace;
+  writePackage(ws, "on", [
+    { exportAs: "default", file: "on.ts", body: `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "On", async run() { await Bun.sleep(Number(process.env.ON_MS ?? 200)); } });` },
+  ]);
+  await engine.rescan();
+  const runsOf = () => engine.store.listRuns("on", 50).filter((r) => r.source === "always");
+  engine.setAlwaysOn("on", true);
+  expect(engine.state().alwaysOn).toContain("on");
+  expect(engine.runs.isRunning("on")).toBe(true);
+  // It ends quickly, so it starts again after a short wait.
+  const until = async (ok: () => boolean, ms = 15_000) => {
+    const end = Date.now() + ms;
+    while (!ok() && Date.now() < end) await Bun.sleep(100);
+    return ok();
+  };
+  expect(await until(() => runsOf().length >= 2)).toBe(true);
+  // The person pressing Stop turns it off.
+  expect(await until(() => engine.runs.isRunning("on"))).toBe(true);
+  const live = [...engine.runs.live.values()].find((r) => r.script === "on")!;
+  engine.runs.stop(live.id);
+  expect(await until(() => !engine.state().alwaysOn.includes("on"), 5000)).toBe(true);
+  const count = runsOf().length;
+  await Bun.sleep(1500);
+  expect(runsOf().length).toBe(count);
+}, 40_000);

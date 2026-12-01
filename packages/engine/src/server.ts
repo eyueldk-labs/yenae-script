@@ -138,6 +138,9 @@ export function serve(engine: Engine) {
           case "/api/startup":
             engine.setStartup(body.script, !!body.on, body.params ?? {});
             return json(req, { ok: true });
+          case "/api/always-on":
+            engine.setAlwaysOn(body.script, !!body.on, body.params ?? {});
+            return json(req, { ok: true });
           case "/api/schedule":
             return json(req, engine.setSchedule(body.script, body.every, body.params ?? {}, !!body.enabled));
           case "/api/layout":

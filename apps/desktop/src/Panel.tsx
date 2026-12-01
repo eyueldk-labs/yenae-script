@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
+import { isTauri } from "./api";
 import type { Api, Layout, LayoutItem, RunDetail, RunSummary, Script, State } from "./api";
 import { folderWith, toggleInFolder } from "./layoutOps";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
@@ -79,6 +80,8 @@ export function Panel({
   // A run opened from History shows there, with a way back to the list.
   const [histRun, setHistRun] = useState<string | null>(null);
   const [msg, setMsg] = useState<Msg | null>(null);
+  const [alwaysBusy, setAlwaysBusy] = useState(false);
+  const alwaysOn = state.alwaysOn.includes(script.id);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const root = useRef<HTMLElement>(null);
   const runButton = useRef<HTMLButtonElement>(null);
@@ -384,6 +387,44 @@ export function Panel({
           </button>
         </div>
         {script.description && <p className="desc">{script.description}</p>}
+        {!script.error && (
+          <div className="always-row">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={alwaysOn}
+              className="switch"
+              disabled={alwaysBusy}
+              onClick={async () => {
+                const on = !alwaysOn;
+                const miss = missing(script.params, values);
+                if (on && miss.length) {
+                  setTab("run");
+                  setInvalid(miss);
+                  setMsg({ text: `Fill in ${miss.map((k) => labelOf(k, script.params[k]!)).join(", ")} first: it runs with these values.`, tone: "bad" });
+                  return;
+                }
+                setAlwaysBusy(true);
+                try {
+                  await api.setAlwaysOn(script.id, on, values);
+                  // It starts with the app, so make sure the app opens at sign-in.
+                  if (on && isTauri()) {
+                    const a = await import("@tauri-apps/plugin-autostart");
+                    if (!(await a.isEnabled())) await a.enable();
+                  }
+                } catch (err: any) {
+                  setMsg({ text: err.message, tone: "bad" });
+                } finally {
+                  setAlwaysBusy(false);
+                }
+              }}
+            >
+              <span className="switch-knob" aria-hidden />
+              Always on
+            </button>
+            <span className="muted small">{alwaysOn ? (live ? "Running. Restarts if it stops." : "Starting…") : "Keeps it running."}</span>
+          </div>
+        )}
         {menu && <Menu x={menu.x} y={menu.y} label="Script" items={menuItems} onClose={() => setMenu(null)} />}
       </header>
 

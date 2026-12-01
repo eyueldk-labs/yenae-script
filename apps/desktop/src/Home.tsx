@@ -17,7 +17,8 @@ type Badge = { kind: "failed" | "waiting" | "running" | "error"; text: string } 
 export function badgeOf(script: Script, state: State, runs: Record<string, RunDetail>): Badge {
   const live = Object.values(runs).find((r) => r.script === script.id && isLive(r));
   if (live?.status === "waiting") return { kind: "waiting", text: "Needs your answer" };
-  if (live) return { kind: "running", text: live.source === "agent" ? `${live.params.agent ?? "AI"} is writing it` : "Running now" };
+  if (live) return { kind: "running", text: live.source === "agent" ? `${live.params.agent ?? "AI"} is writing it` : state.alwaysOn.includes(script.id) ? "Always on" : "Running now" };
+  if (state.alwaysOn.includes(script.id) && !script.error) return { kind: "running", text: "Always on · starting again" };
   const sched = state.schedules.find((s) => s.script === script.id && s.enabled);
   const last = sched?.last ? (runs[sched.last.id] ?? sched.last) : null;
   if (last?.status === "failed") return { kind: "failed", text: `Failed ${fmtAgo(last.endedAt ?? last.startedAt)}` };
