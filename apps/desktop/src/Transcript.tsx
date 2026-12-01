@@ -88,30 +88,62 @@ function ErrorPart({ text }: { text: string }) {
   );
 }
 
+/** How many of the latest steps show while the agent works; the rest fold away. */
+const RECENT = 3;
+
 export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: number, value: unknown) => void }) {
+  const [open, setOpen] = useState(false);
   const list = parts(run.events);
   const live = isLive(run);
+  const pending = (p: Part) => p.kind === "ask" && p.answer === undefined && run.pendingAsk?.id === p.id;
+
+  // While it works: only its latest steps. Once done: just its reply (and any error), with
+  // everything it did folded into one row.
+  let shown: Part[];
+  let folded: Part[];
+  if (live) {
+    const cut = Math.max(0, list.length - RECENT);
+    folded = list.slice(0, cut).filter((p) => !pending(p));
+    shown = [...list.slice(0, cut).filter(pending), ...list.slice(cut)];
+  } else {
+    const last = list.length - 1 - [...list].reverse().findIndex((p) => p.kind === "text");
+    const reply = last < list.length && list.slice(last + 1).every((p) => p.kind !== "step") ? last : -1;
+    shown = list.filter((p, i) => i === reply || p.kind === "error");
+    folded = list.filter((p, i) => i !== reply && p.kind !== "error");
+  }
+  const steps = folded.filter((p) => p.kind === "step").length;
+
+  const render = (p: Part, i: number) =>
+    p.kind === "text" ? (
+      <div key={i} className="tr-text">
+        <Show item={{ kind: "markdown", markdown: p.markdown }} />
+      </div>
+    ) : p.kind === "step" ? (
+      <Step key={i} part={p} />
+    ) : p.kind === "ask" ? (
+      pending(p) ? (
+        <AskCard key={i} req={p.request} onAnswer={(v) => onAnswer(p.id, v)} />
+      ) : (
+        <div key={i} className="asked">
+          {p.request?.message} <b>{p.answer === undefined ? "(not answered)" : String(p.answer)}</b>
+        </div>
+      )
+    ) : (
+      <ErrorPart key={i} text={p.text} />
+    );
+
   return (
     <div className="transcript">
-      {list.map((p, i) =>
-        p.kind === "text" ? (
-          <div key={i} className="tr-text">
-            <Show item={{ kind: "markdown", markdown: p.markdown }} />
-          </div>
-        ) : p.kind === "step" ? (
-          <Step key={i} part={p} />
-        ) : p.kind === "ask" ? (
-          p.answer === undefined && run.pendingAsk?.id === p.id ? (
-            <AskCard key={i} req={p.request} onAnswer={(v) => onAnswer(p.id, v)} />
-          ) : (
-            <div key={i} className="asked">
-              {p.request?.message} <b>{p.answer === undefined ? "(not answered)" : String(p.answer)}</b>
-            </div>
-          )
-        ) : (
-          <ErrorPart key={i} text={p.text} />
-        ),
+      {folded.length > 0 && (
+        <>
+          <button type="button" className="tr-fold small" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <ChevronRight size={14} className={`tr-chev ${open ? "open" : ""}`} aria-hidden />
+            {live ? (steps === 1 ? "1 earlier step" : `${steps || folded.length} earlier steps`) : steps === 0 ? "What it said" : steps === 1 ? "1 step" : `${steps} steps`}
+          </button>
+          {open && <div className="tr-folded">{folded.map(render)}</div>}
+        </>
       )}
+      {shown.map((p, i) => render(p, i + 1000))}
       {live && (
         <div className="tr-working muted small" role="status">
           <span className="tr-dots" aria-hidden>
