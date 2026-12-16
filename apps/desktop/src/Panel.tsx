@@ -3,7 +3,7 @@ import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square
 import { isTauri } from "./api";
 import type { Api, Layout, LayoutItem, RunDetail, RunSummary, Script, State } from "./api";
 import { folderWith, toggleInFolder } from "./layoutOps";
-import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
+import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
 import { modalOpen, preferredHarness } from "./Dialogs";
@@ -151,7 +151,8 @@ export function Panel({
     }
   }, [runId, histRun]);
 
-  const start = async (params = values) => {
+  const start = async (given = values) => {
+    const params = onlyFields(script.params, given);
     const miss = missing(script.params, params);
     if (miss.length) {
       setTab("run");

@@ -379,3 +379,10 @@ test("an always-on script starts, starts again when it ends, and Stop turns it o
   await Bun.sleep(1500);
   expect(runsOf().length).toBe(count);
 }, 40_000);
+
+test("a run gets only the fields its script has now (a dropped field's saved value isn't passed on)", async () => {
+  const run = engine.run("p#ask", { n: 3, message: "Hello" }, "manual");
+  expect(run.params).toEqual({ n: 3 });
+  engine.runs.stop(run.id);
+  await engine.runs.whenDone(run.id);
+});

@@ -2,7 +2,7 @@ import { afterAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { seedExamples } from "../src/workspace";
+import { scriptTemplate, seedExamples } from "../src/workspace";
 
 const dirs: string[] = [];
 const fresh = () => {
@@ -32,3 +32,9 @@ test("a new scripts folder gets the examples once", () => {
 });
 
 
+
+test("a new script's starter has no example field to leave behind", () => {
+  const body = scriptTemplate("Tidy", "Tidies");
+  expect(body).not.toContain("params");
+  expect(body).not.toContain("message");
+});

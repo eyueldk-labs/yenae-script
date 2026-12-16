@@ -62,6 +62,7 @@ export async function openPage(script: { id: string; name: string; page?: { titl
   const label = `page-${[...script.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`;
   const existing = await WebviewWindow.getByLabel(label);
   if (existing) {
+    await existing.show().catch(() => {});
     await existing.unminimize().catch(() => {});
     await existing.setFocus();
     return;
