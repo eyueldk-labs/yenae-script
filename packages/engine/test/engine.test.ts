@@ -375,6 +375,10 @@ export default defineScript({
     const fs = require("node:fs");
     expect(fs.readFileSync(join(open.dir, open.entry), "utf8")).toContain("importmap");
     expect(fs.readFileSync(join(open.dir, "_theme.css"), "utf8")).toContain("text-xl");
+    // The app lists the run's window, and can bring it forward.
+    expect((engine.runs.live.get(run.id) as any).windows).toEqual([{ label: open.label, title: "Win" }]);
+    engine.ui.show(open.label);
+    expect(sent.some((m) => m.op === "window.focus" && m.label === open.label)).toBe(true);
     // The view calls the script's api: the reply and the new state come back.
     engine.ui.fromShell({ t: "view", label: open.label, msg: { kind: "call", id: 1, name: "add", data: 2 } });
     expect(await until(() => sent.some((m) => m.op === "window.send" && m.msg.kind === "reply"))).toBe(true);

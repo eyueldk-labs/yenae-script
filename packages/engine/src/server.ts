@@ -92,6 +92,9 @@ export function serve(engine: Engine) {
             const run = engine.runs.get(q("id") ?? "");
             return run ? json(req, run) : json(req, { error: "Not found" }, 404);
           }
+          case "/api/window/show":
+            engine.ui.show(String(body.label ?? ""));
+            return json(req, { ok: true });
           case "/api/run/stop":
             engine.runs.stop(body.run);
             return json(req, { ok: true });

@@ -67,6 +67,8 @@ export interface RunSummary {
   startedAt: number;
   endedAt: number | null;
   pendingAsk?: { id: number; request: AskRequest } | null;
+  /** A running script's open windows. */
+  windows?: { label: string; title: string }[];
 }
 
 export type AskRequest =
@@ -195,6 +197,8 @@ export class Api {
   runs = (script: string) => this.req<RunSummary[]>(`/api/runs?script=${encodeURIComponent(script)}&limit=50`);
   getRun = (id: string) => this.req<RunDetail>(`/api/run/get?id=${encodeURIComponent(id)}`);
   stop = (run: string) => this.req("/api/run/stop", { run });
+  /** Brings a running script's window forward (shows it if it was hidden). */
+  showWindow = (label: string) => this.req("/api/window/show", { label });
   answer = (run: string, id: number, value: unknown) => this.req("/api/run/answer", { run, id, value });
   schedule = (script: string, every: string, params: Record<string, unknown>, enabled: boolean) =>
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });

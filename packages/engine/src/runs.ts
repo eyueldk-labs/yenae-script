@@ -10,6 +10,8 @@ import type { Ui } from "./ui";
 
 export interface LiveRun extends RunSummary {
   events: RunEvent[];
+  /** The script's open windows (the app lists them, so each can be brought forward). */
+  windows?: { label: string; title: string }[];
   /** Open question from the script, if it is waiting. */
   pendingAsk: { id: number; request: unknown } | null;
 }
@@ -189,6 +191,14 @@ export class Runs {
     this.emit({ type: "run", run: this.summary(run) });
     this.launch(run, script, project, params).catch((e) => this.finish(run, null, e.message ?? String(e)));
     return run;
+  }
+
+  /** A run's windows changed: the app's list of them follows. */
+  setWindows(runId: string, windows: { label: string; title: string }[]) {
+    const run = this.live.get(runId);
+    if (!run) return;
+    run.windows = windows;
+    this.emit({ type: "run", run: this.summary(run) as any });
   }
 
   /** A line from the app in a live run's output (what it opened, closed…). */
