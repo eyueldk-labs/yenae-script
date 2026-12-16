@@ -1,4 +1,4 @@
-//! Scripts' own windows, tray icons, hotkeys and notifications.
+//! Scripts' own windows, tray icons, hotkeys, notifications and clipboard.
 //!
 //! A script asks the engine; the engine prints `YENAE_UI {json}` lines on its stdout and this
 //! module makes the real thing. What happens in them (a click, a menu item, a key press, a
@@ -22,6 +22,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, LogicalSize, Manager, PhysicalPosition, UriSchemeContext, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_notification::NotificationExt;
 
@@ -60,14 +61,27 @@ pub fn from_engine(app: &AppHandle, line: &str) {
     // Windows and tray icons are made on the main thread; don't hold up the engine's output.
     tauri::async_runtime::spawn(async move {
         let req = msg.get("req").and_then(Value::as_u64);
-        let result = handle(&app, &msg);
+        let result = if s(&msg, "op") == "clipboard" { clipboard(&app, &msg) } else { handle(&app, &msg).map(|_| Value::Null) };
         if let Some(req) = req {
-            let error = result.err();
-            crate::to_engine(&app, &json!({ "t": "reply", "req": req, "error": error }));
+            let (value, error) = match result {
+                Ok(v) => (v, None),
+                Err(e) => (Value::Null, Some(e)),
+            };
+            crate::to_engine(&app, &json!({ "t": "reply", "req": req, "error": error, "value": value }));
         } else if let Err(e) = result {
             eprintln!("script ui: {e}");
         }
     });
+}
+
+/// Reads the clipboard's text (no `text`), or copies `text` to it.
+fn clipboard(app: &AppHandle, msg: &Value) -> Result<Value, String> {
+    let cb = app.clipboard();
+    match msg.get("text").and_then(Value::as_str) {
+        Some(text) => cb.write_text(text).map(|_| Value::Null).map_err(|e| format!("Couldn't copy to the clipboard ({e}).")),
+        // Empty, or holding something other than text (an image, files): nothing to read.
+        None => Ok(Value::String(cb.read_text().unwrap_or_default())),
+    }
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {

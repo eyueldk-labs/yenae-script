@@ -402,6 +402,49 @@ export default defineScript({
   }
 }, 120_000);
 
+test("a script reads and copies the clipboard through the app; the history keeps only the length", async () => {
+  const ws = engine.settings.workspace;
+  writePackage(ws, "clip", [
+    {
+      exportAs: "default",
+      file: "clip.ts",
+      body: `import { defineScript, clipboard } from "@yenae/script";
+export default defineScript({
+  name: "Clip",
+  async run() {
+    const before = await clipboard();
+    await clipboard({ text: before.toUpperCase() + "!" });
+    return "had " + before;
+  },
+});`,
+    },
+  ]);
+  await engine.rescan();
+  let board = "hello";
+  const sent: any[] = [];
+  engine.ui.attach((msg) => {
+    sent.push(msg);
+    if (msg.op !== "clipboard") return;
+    const value = msg.text === undefined ? board : null;
+    if (msg.text !== undefined) board = msg.text;
+    queueMicrotask(() => engine.ui.fromShell({ t: "reply", req: msg.req, value }));
+  });
+  try {
+    const run = engine.run("clip", {}, "manual");
+    const done = await engine.runs.whenDone(run.id);
+    expect(done.status).toBe("ok");
+    expect(board).toBe("HELLO!");
+    const events = engine.store.getRun(run.id)!.events;
+    expect(JSON.stringify(events)).toContain("had hello");
+    const notes = events.filter((e) => e.t === "sys").map((e: any) => e.text);
+    expect(notes).toContain("Read the clipboard.");
+    expect(notes).toContain("Copied 6 characters to the clipboard.");
+    expect(JSON.stringify(notes)).not.toContain("HELLO!");
+  } finally {
+    engine.ui.attach(undefined as any);
+  }
+}, 60_000);
+
 test("without the app, opening a window fails with a plain message", async () => {
   const run = engine.run("win", {}, "manual");
   const done = await engine.runs.whenDone(run.id);

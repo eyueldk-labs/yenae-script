@@ -1,5 +1,5 @@
 /**
- * Scripts' windows, tray icons, hotkeys and notifications.
+ * Scripts' windows, tray icons, hotkeys, notifications and the clipboard.
  *
  * A script asks for them through the SDK (script process -> engine over Bun IPC); the engine
  * builds what a window shows and passes the request to the app's shell, which owns the real
@@ -27,11 +27,12 @@ export type ToShell =
   | { op: "hotkey.open"; req: number; label: string; run: string; keys: string }
   | { op: "hotkey.close"; label: string }
   | { op: "notify"; title: string; body?: string }
+  | { op: "clipboard"; req: number; text?: string }
   | { op: "cleanup"; run: string };
 
 /** Shell -> engine. */
 export type FromShell =
-  | { t: "reply"; req: number; error?: string }
+  | { t: "reply"; req: number; error?: string; value?: unknown }
   | { t: "closed"; label: string }
   | { t: "view"; label: string; msg: { kind: "hello" } | { kind: "call"; id: number; name: string; data: unknown } | { kind: "emit"; name: string; data: unknown } }
   | { t: "tray"; label: string; kind: "click" } | { t: "tray"; label: string; kind: "menu"; item: number }
@@ -61,7 +62,7 @@ export interface UiDeps {
   windowsChanged?(run: string, windows: { label: string; title: string }[]): void;
 }
 
-export const NO_SHELL = "Windows, tray icons and hotkeys need the Yenae Script app (this engine runs without it).";
+export const NO_SHELL = "Windows, tray icons, hotkeys and the clipboard need the Yenae Script app (this engine runs without it).";
 
 /** The tray icons for ICONS: bundled next to the engine, or the source assets in development. */
 function iconDir() {
@@ -72,7 +73,7 @@ function iconDir() {
 export class Ui {
   private shell?: (msg: ToShell) => void;
   private items = new Map<string, Item>();
-  private replies = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
+  private replies = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void }>();
   private nextReq = 1;
 
   constructor(private deps: UiDeps) {}
@@ -99,6 +100,18 @@ export class Ui {
       return null;
     }
     if (!send) throw new Error(NO_SHELL);
+    if (cmd.op === "clipboard") {
+      if (cmd.text === undefined) {
+        const text = await this.request({ op: "clipboard", req: 0 });
+        this.deps.note?.(run, "Read the clipboard.");
+        return typeof text === "string" ? text : "";
+      }
+      const text = String(cmd.text);
+      await this.request({ op: "clipboard", req: 0, text });
+      // The text may be private (a password), so the history only says how much.
+      this.deps.note?.(run, `Copied ${text.length === 1 ? "1 character" : `${text.length} characters`} to the clipboard.`);
+      return null;
+    }
     const label = Ui.label(run, cmd.id);
     const item = this.items.get(label);
     switch (cmd.op) {
@@ -210,7 +223,7 @@ export class Ui {
       const r = this.replies.get(msg.req);
       this.replies.delete(msg.req);
       if (msg.error) r?.reject(new Error(msg.error));
-      else r?.resolve();
+      else r?.resolve(msg.value);
       return;
     }
     const item = this.items.get(msg.label);
@@ -267,15 +280,15 @@ export class Ui {
 
   private request(msg: Extract<ToShell, { req: number }>) {
     const req = this.nextReq++;
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.replies.delete(req);
         reject(new Error("The app didn't answer."));
       }, 20_000);
       this.replies.set(req, {
-        resolve: () => {
+        resolve: (value) => {
           clearTimeout(timer);
-          resolve();
+          resolve(value);
         },
         reject: (e) => {
           clearTimeout(timer);

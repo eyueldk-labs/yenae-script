@@ -1,7 +1,7 @@
 /**
  * @yenae/script: the SDK that Yenae Script scripts import.
  *
- *   import { defineScript, ask, show, window, tray, hotkey, notify } from "@yenae/script";
+ *   import { defineScript, ask, show, window, tray, hotkey, notify, clipboard } from "@yenae/script";
  *
  *   export default defineScript({
  *     name: "Say hello",
@@ -11,7 +11,7 @@
  *     },
  *   });
  *
- * Seven functions, each taking one options object (a plain string where it is the obvious
+ * Eight functions, each taking one options object (a plain string where it is the obvious
  * common case). New features are new options, not new functions.
  *
  * The app reads `name`, `description`, `params` and `schedule` without calling `run`, and
@@ -372,7 +372,8 @@ export type UiCommand =
   | { op: "tray.close"; id: string }
   | { op: "hotkey.open"; id: string; keys: string }
   | { op: "hotkey.close"; id: string }
-  | { op: "notify"; title: string; body?: string };
+  | { op: "notify"; title: string; body?: string }
+  | { op: "clipboard"; text?: string };
 
 /** App -> SDK. */
 export type UiEvent =
@@ -389,7 +390,7 @@ function host(): Host | undefined {
   return (globalThis as any)[HOST];
 }
 
-const NEEDS_APP = "Windows, tray icons and hotkeys need the Yenae Script app. Run this script from the app.";
+const NEEDS_APP = "Windows, tray icons, hotkeys and the clipboard need the Yenae Script app. Run this script from the app.";
 
 function ui() {
   const u = host()?.ui;
@@ -860,6 +861,51 @@ export async function notify(what: string | NotifyOptions): Promise<void> {
     return;
   }
   await u.send(clean({ op: "notify" as const, title: o.title, body: o.body }));
+}
+
+// ---------------------------------------------------------------- clipboard
+
+export interface ClipboardOptions {
+  /** Puts this text on the clipboard. Leave it out to read the clipboard instead. */
+  text?: string;
+}
+
+/**
+ * The system clipboard: `await clipboard()` reads its text, `await clipboard({ text })` copies.
+ * Reading gives "" when the clipboard holds no text.
+ */
+export async function clipboard(): Promise<string>;
+export async function clipboard(options: ClipboardOptions & { text: string }): Promise<void>;
+export async function clipboard(options?: ClipboardOptions): Promise<string | void>;
+export async function clipboard(options: ClipboardOptions = {}): Promise<string | void> {
+  if (typeof options !== "object" || options === null) throw new Error('clipboard() takes an options object: clipboard() reads, clipboard({ text: "…" }) copies.');
+  const text = options.text;
+  if (text !== undefined && typeof text !== "string") throw new Error("clipboard({ text }) needs text as a string.");
+  const u = host()?.ui;
+  if (!u) return terminalClipboard(text);
+  const got = await u.send(clean({ op: "clipboard" as const, text }));
+  if (text === undefined) return typeof got === "string" ? got : "";
+}
+
+/** Outside the app: the system's own clipboard commands. */
+async function terminalClipboard(text?: string): Promise<string | void> {
+  const { spawnSync } = await import("node:child_process");
+  const os = process.platform;
+  const tries: [string, string[]][] =
+    os === "win32"
+      ? [text === undefined ? ["powershell", ["-NoProfile", "-Command", "Get-Clipboard -Raw"]] : ["powershell", ["-NoProfile", "-Command", "$input | Set-Clipboard"]]]
+      : os === "darwin"
+        ? [text === undefined ? ["pbpaste", []] : ["pbcopy", []]]
+        : text === undefined
+          ? [["wl-paste", ["--no-newline"]], ["xclip", ["-selection", "clipboard", "-o"]], ["xsel", ["--clipboard", "--output"]]]
+          : [["wl-copy", []], ["xclip", ["-selection", "clipboard"]], ["xsel", ["--clipboard", "--input"]]];
+  for (const [cmd, args] of tries) {
+    const r = spawnSync(cmd, args, { input: text, encoding: "utf8" });
+    if (r.error || r.status !== 0) continue;
+    if (text === undefined) return os === "win32" ? r.stdout.replace(/\r?\n$/, "") : r.stdout;
+    return;
+  }
+  throw new Error("Can't reach the clipboard here. Run the script in the Yenae Script app.");
 }
 
 // ---------------------------------------------------------------- standalone fallback

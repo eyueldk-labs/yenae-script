@@ -39,8 +39,8 @@ without. Don't add extra features, options or settings. People want to press Run
 result, so pick sensible values yourself, and only add a form field for something that truly
 differs from run to run (like which folder). Every field gets a default that works.
 
-The SDK is seven functions, each taking one options object: \`defineScript\`, \`ask\`, \`show\`,
-\`window\`, \`tray\`, \`hotkey\` and \`notify\`. There are no namespaces or builder functions.
+The SDK is eight functions, each taking one options object: \`defineScript\`, \`ask\`, \`show\`,
+\`window\`, \`tray\`, \`hotkey\`, \`notify\` and \`clipboard\`. There are no namespaces or builder functions.
 
 \`\`\`ts
 import { defineScript, ask, show } from "@yenae/script";
@@ -88,6 +88,8 @@ export default defineScript({
 - **Ask while running**: \`await ask("Your name?")\` (text), or \`await ask({ type: "select", label: "Size", options: ["S", "M"] })\`.
 - **Show results**: \`show("Done")\`, \`show({ markdown: "**Done**" })\`, \`show({ title: "Files", table: rows })\`, \`show({ json: value })\`.
 - **Notify**: \`notify("Backup finished")\` or \`notify({ title: "Backup", body: "3 files copied" })\`.
+- **Clipboard**: \`const text = await clipboard()\` reads its text (\`""\` when there's none);
+  \`await clipboard({ text: "…" })\` copies. Works on every system; don't shell out for it.
 - Keep all work inside \`run\`. The app imports the file to read its params, so top-level code runs then too.
 - Make scripts work on Windows and Linux (macOS later) when you can. Prefer Bun/Node APIs
   (\`node:fs\`, \`fetch\`, \`Bun.spawn\` with an argument array) over shell commands; build paths
@@ -161,11 +163,13 @@ export default function Timer() {
 - The view runs in a web page: keep Node-only code (fs, child_process…) in the script and reach it through \`api\`.
   A .tsx file without \`defineScript\` is a view file: imported into a script, its exports are only
   references for \`window({ view })\`, so don't call them there.
-- The run's output notes what the script opened and closed (windows, tray icon, hotkeys) and its notifications.
+- The run's output notes what the script opened and closed (windows, tray icon, hotkeys), its notifications
+  and clipboard use (how many characters it copied, never the text).
 - \`tray({ icon, tooltip, menu, onClick })\`: \`icon\` is a name from the list above or a PNG next to the script;
   it defaults to the script's icon. Menu items are \`{ label, onClick, enabled, checked }\` or \`{ separator: true }\`.
 - \`hotkey({ keys: "Ctrl+Shift+Space", onPress })\` works while any program is in front.
 - Windows, tray icons and hotkeys need the app: run from the command line, they throw.
+  \`clipboard\` and \`notify\` work there too (through the system's own clipboard and the terminal).
 
 ## Updating old scripts
 
