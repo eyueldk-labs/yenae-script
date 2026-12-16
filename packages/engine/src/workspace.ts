@@ -57,7 +57,7 @@ export default defineScript({
   },
   // Suggested schedule; the user switches it on in the app.
   // schedule: { every: "10m" },
-  async run({ source }) {
+  async run({ params: { source } }) {
     const width = 1280; // a sensible fixed choice, not a setting
     console.log("plain output shows live in the app");
     if (!(await ask({ type: "boolean", label: \`Resize images in \${source}?\` }))) return "Cancelled";
@@ -74,7 +74,8 @@ export default defineScript({
   \`type\` is \`"text"\` (the default), \`"secret"\` (passwords, API keys, tokens: hidden, never kept in run
   history), \`"number"\`, \`"boolean"\`, \`"select"\` (with \`options: ["a", "b"]\` or \`[{ value, label }]\`),
   \`"file"\` or \`"folder"\`. Values are typed from the fields: a select gives the union of its options.
-  Params become a form; most scripts need none or one.
+  Params become a form; most scripts need none or one. \`run\` gets one object: \`run({ params })\`, with
+  the values under \`params\` (\`params.source\`), so more can be added beside it later.
 - Need checks on the values (patterns, lengths, emails…)? \`params\` can be a Zod 4 object instead
   (\`bun add zod\` in the package). The app draws the same form from it and checks values with it:
   \`\`\`ts
@@ -103,6 +104,7 @@ shortcuts. It keeps running while any of them is open, and ends when the last on
 
 \`\`\`ts
 import { defineScript, window, tray, hotkey } from "@yenae/script";
+import Timer from "./timer"; // the window's React component (timer.tsx, below)
 
 export default defineScript({
   name: "Focus timer",
@@ -111,7 +113,7 @@ export default defineScript({
     let left = 25 * 60;
     let paused = false;
     const win = await window({
-      view: "./timer.tsx",            // a React file next to this one (or html: "./page.html", or url)
+      view: Timer,                     // the component (or its path "./timer.tsx", or html: "./page.html", or url)
       size: [240, 120], at: "top-right", onTop: true,
       state: { left, paused },         // what the view sees
       api: { pause: () => (paused = !paused) },  // what the view can call; runs here
@@ -146,7 +148,7 @@ export default function Timer() {
 }
 \`\`\`
 
-- \`window\` options: \`view\` | \`html\` | \`url\`, \`id\` (same id = same window), \`title\`, \`size\`, \`minSize\`,
+- \`window\` options: \`view\` (a component imported from a .tsx file, or its path) | \`html\` | \`url\`, \`id\` (same id = same window), \`title\`, \`size\`, \`minSize\`,
   \`at\` (\`"center"\`, \`"top-left"\`, \`"top-right"\`, \`"bottom-left"\`, \`"bottom-right"\`, \`"cursor"\` or \`{ x, y }\`),
   \`frame: false\` (no title bar; mark a drag area with \`data-drag\` or \`<DragArea>\`), \`transparent\`, \`onTop\`,
   \`resizable\`, \`skipTaskbar\`, \`visible: false\` (open hidden), \`theme: false\` (no app styles), \`state\`, \`api\`, \`onClose\`.
@@ -157,6 +159,9 @@ export default function Timer() {
   \`Badge\`, \`Separator\`, \`Card\` (+ \`CardHeader\`, \`CardTitle\`, \`CardContent\`, \`CardFooter\`), \`Table\` (+ parts), \`DragArea\`, and \`cn\`.
   Other npm packages a view imports are installed in the package and bundled with it.
 - The view runs in a web page: keep Node-only code (fs, child_process…) in the script and reach it through \`api\`.
+  A .tsx file without \`defineScript\` is a view file: imported into a script, its exports are only
+  references for \`window({ view })\`, so don't call them there.
+- The run's output notes what the script opened and closed (windows, tray icon, hotkeys) and its notifications.
 - \`tray({ icon, tooltip, menu, onClick })\`: \`icon\` is a name from the list above or a PNG next to the script;
   it defaults to the script's icon. Menu items are \`{ label, onClick, enabled, checked }\` or \`{ separator: true }\`.
 - \`hotkey({ keys: "Ctrl+Shift+Space", onPress })\` works while any program is in front.
@@ -177,7 +182,8 @@ or update such a script, rewrite it to the API above:
 | \`ask.confirm("Q")\` | \`ask({ type: "boolean", label: "Q" })\` |
 | \`ask.select("Q", opts)\`, \`ask.file("Q")\`, \`ask.folder("Q")\` | \`ask({ type: "select", label: "Q", options: opts })\`, \`ask({ type: "file", label: "Q" })\`… |
 | \`show.text(s)\`, \`show.markdown(md)\`, \`show.table(rows)\` | \`show(s)\`, \`show({ markdown: md })\`, \`show({ table: rows })\` |
-| \`run(params, { page })\`, \`page.update(state)\` | \`run(params)\`; open a window and \`win.set({ state })\` |
+| \`run({ name, times })\`, \`run(params, { page })\` | \`run({ params })\` and \`params.name\` (or \`run({ params: { name, times } })\`) |
+| \`page.update(state)\` | open a window and \`win.set({ state })\` |
 | \`page: { render, width, height, onTop }\` | \`window({ view: "./x.tsx", size: [w, h], onTop })\` in \`run\`; move \`render\` into \`x.tsx\` as a default-export component using \`useScript()\` |
 | \`actions: { name: fn }\`, \`call("name", data)\` | \`api: { name: fn }\` on the window, \`useScript().api.name(data)\` in the view |
 
@@ -262,7 +268,7 @@ export default defineScript({
     name: { label: "Your name", default: "friend" },
     times: { type: "number", label: "How many times", min: 1, max: 5, default: 2 },
   },
-  async run({ name, times }) {
+  async run({ params: { name, times } }) {
     for (let i = 1; i <= times; i++) {
       console.log(\`Hello, \${name}!\`);
       await Bun.sleep(400);
@@ -288,7 +294,7 @@ export default defineScript({
   params: {
     dir: { type: "folder", label: "Folder to check" },
   },
-  async run({ dir }) {
+  async run({ params: { dir } }) {
     const rows = readdirSync(dir)
       .map((name) => {
         try {

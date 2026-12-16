@@ -127,6 +127,30 @@ function fail(e: unknown) {
   process.exitCode = 1;
 }
 
+/**
+ * A script can import its window's component (`import Timer from "./timer"`, then
+ * `window({ view: Timer })`). The component runs in the window, not here, so a .tsx/.jsx
+ * file without defineScript loads in the script as references: each export becomes a
+ * stand-in that names its file and export, which window() passes on to be built.
+ */
+function viewFiles() {
+  Bun.plugin({
+    name: "yenae-script views",
+    setup(build) {
+      build.onLoad({ filter: /\.[jt]sx$/ }, async (args) => {
+        const loader = args.path.endsWith(".jsx") ? "jsx" : "tsx";
+        const src = await Bun.file(args.path).text();
+        if (/\bdefineScript\s*\(/.test(src)) return { contents: src, loader };
+        const { exports } = new Bun.Transpiler({ loader }).scan(src);
+        const ref = (name: string) =>
+          `Object.assign(function View() { throw new Error("A view runs in its window: window({ view })."); }, { [Symbol.for("yenae-script.view")]: ${JSON.stringify({ file: args.path, export: name })} })`;
+        const contents = exports.map((n) => (n === "default" ? `export default ${ref(n)};` : `export const ${n} = ${ref(n)};`)).join("\n");
+        return { contents, loader: "js" };
+      });
+    },
+  });
+}
+
 async function main() {
   if (!scriptPath || (mode !== "describe" && mode !== "run")) {
     console.error("usage: runner <describe|run> <entry>");
@@ -134,6 +158,7 @@ async function main() {
   }
   if (mode === "describe") process.env.YENAE_DESCRIBE = "1";
 
+  viewFiles();
   const mod = await import(pathToFileURL(scriptPath).href);
 
   if (mode === "describe") {

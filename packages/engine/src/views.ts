@@ -116,14 +116,15 @@ const building = new Map<string, Promise<BuiltView>>();
  * Builds a view (a .tsx/.jsx file with a default-exported component) or an HTML file's
  * styles into `<package>/dist/ui/`, unless nothing changed since the last build.
  */
-export function buildView(file: string, pkgDir: string, runtime: string): Promise<BuiltView> {
-  const key = resolve(file);
+export function buildView(file: string, pkgDir: string, runtime: string, exportName = "default"): Promise<BuiltView> {
+  if (!/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`Not a component name: ${exportName}`);
+  const key = exportName === "default" ? resolve(file) : `${resolve(file)}#${exportName}`;
   const running = building.get(key);
   if (running) return running;
   const p = (async () => {
     if (!existsSync(file)) throw new Error(`The window's file isn't there: ${relative(pkgDir, file) || file}`);
     const html = /\.html?$/i.test(file);
-    const slug = `${basename(file).replace(/\.[^.]+$/, "").replace(/[^\w-]/g, "_")}-${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
+    const slug = `${basename(file).replace(/\.[^.]+$/, "").replace(/[^\w-]/g, "_")}${exportName === "default" ? "" : `-${exportName}`}-${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
     const outdir = join(pkgDir, "dist", "ui", slug);
     const sources = sourceFiles(pkgDir, file);
     const stamp = JSON.stringify({ runtime: readFileSync(join(runtime, "version.txt"), "utf8"), sources: sources.map((f) => [f, statSync(f).mtimeMs, statSync(f).size]) });
@@ -133,7 +134,7 @@ export function buildView(file: string, pkgDir: string, runtime: string): Promis
 
     rmSync(outdir, { recursive: true, force: true });
     mkdirSync(outdir, { recursive: true });
-    if (!html) await bundle(file, pkgDir, outdir);
+    if (!html) await bundle(file, pkgDir, outdir, exportName);
     writeFileSync(join(outdir, "_theme.css"), await themeCss(runtime, [...sources, join(runtime, "view.js")]));
     if (!html) writeFileSync(join(outdir, "index.html"), indexHtml(existsSync(join(outdir, "_entry.css"))));
     writeFileSync(stampFile, stamp);
@@ -144,9 +145,9 @@ export function buildView(file: string, pkgDir: string, runtime: string): Promis
 }
 
 /** Bundles the view with its package's own imports; shared modules stay imports of the runtime. */
-async function bundle(file: string, pkgDir: string, outdir: string) {
+async function bundle(file: string, pkgDir: string, outdir: string, exportName: string) {
   const entry = join(outdir, "_entry.tsx");
-  writeFileSync(entry, `import View from ${JSON.stringify(resolve(file))};\nimport { mount } from "@yenae/script/view";\nmount(View);\n`);
+  writeFileSync(entry, `import { ${exportName === "default" ? "default" : exportName} as View } from ${JSON.stringify(resolve(file))};\nimport { mount } from "@yenae/script/view";\nmount(View);\n`);
   // Packages the view imports but its package doesn't list are added (a few at most).
   for (const added = new Set<string>(); ; ) {
     const result = await Bun.build({

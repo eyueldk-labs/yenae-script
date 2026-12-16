@@ -29,7 +29,7 @@ export default defineScript({
   params: { zipUrl: { label: "Zip URL" }, target: { type: "folder", label: "Extension folder" } },
   icon: "download",                    // the tile icon (see ICONS in the SDK)
   schedule: { every: "10m" },          // suggested; switched on in the app
-  async run({ zipUrl, target }) {
+  async run({ params: { zipUrl, target } }) {
     if (!(await ask({ type: "boolean", label: `Mirror into ${target}?` }))) return;
     show({ markdown: "**Done**" });
   },

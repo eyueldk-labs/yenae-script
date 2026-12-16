@@ -191,6 +191,12 @@ export class Runs {
     return run;
   }
 
+  /** A line from the app in a live run's output (what it opened, closed…). */
+  note(runId: string, text: string) {
+    const run = this.live.get(runId) as (LiveRun & { textSize: number }) | undefined;
+    if (run) this.push(run, { t: "sys", text, at: Date.now() });
+  }
+
   private push(run: LiveRun & { textSize: number }, event: RunEvent) {
     if ((event.t === "out" || event.t === "err") && event.text) {
       if (run.textSize > MAX_TEXT) return;

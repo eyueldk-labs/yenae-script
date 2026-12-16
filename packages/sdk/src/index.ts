@@ -6,8 +6,8 @@
  *   export default defineScript({
  *     name: "Say hello",
  *     params: { who: { label: "Who", default: "world" } },
- *     async run({ who }) {
- *       show({ markdown: `# Hello ${who}` });
+ *     async run({ params }) {
+ *       show({ markdown: `# Hello ${params.who}` });
  *     },
  *   });
  *
@@ -149,7 +149,27 @@ export interface ScriptOptions<P extends Fields | ZodObjectLike = Fields> {
    */
   params?: P;
   schedule?: Schedule;
-  run: (values: P extends ZodObjectLike<infer T> ? T : P extends Fields ? FieldValues<P> : never) => unknown | Promise<unknown>;
+  /** The script itself: gets `{ params }`, the form's values (typed from `params`). */
+  run: (context: RunContext<P extends ZodObjectLike<infer T> ? T : P extends Fields ? FieldValues<P> : never>) => unknown | Promise<unknown>;
+}
+
+/** What `run` gets. One object, so new things can be added beside `params` later. */
+export interface RunContext<V> {
+  /** The form's values. */
+  params: V;
+}
+
+/**
+ * `run`'s argument. Reading a field straight off it (the old `run({ name })`) throws a
+ * message that says how to update the script, rather than giving undefined.
+ */
+function runContext(values: Record<string, unknown>): RunContext<Record<string, unknown>> {
+  return new Proxy({ params: values }, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && key !== "params" && Object.hasOwn(values, key)) throw oldApi(`run({ ${key} }) (the values are under params now: run({ params }) and params.${key})`);
+      return Reflect.get(target, key, receiver);
+    },
+  });
 }
 
 export const DEFINITION = Symbol.for("yenae-script.definition");
@@ -167,7 +187,7 @@ export function defineScript<const P extends Fields | ZodObjectLike = {}>(def: S
   const zod = isZod(def.params) ? def.params : null;
   const params: Record<string, ParamSpec> = zod ? zodToSpecs(zodModule(caller), zod) : {};
   if (!zod) for (const [key, field] of Object.entries((def.params ?? {}) as Fields)) params[key] = fieldSpec(key, field);
-  const run = def.run as DefinedScript["run"];
+  const run = (values: Record<string, unknown>) => (def.run as (c: RunContext<Record<string, unknown>>) => unknown)(runContext(values));
   const script: DefinedScript = {
     [DEFINITION]: true,
     meta: {
@@ -315,6 +335,8 @@ export type ShowItem =
 /** Window options as sent to the app (paths made absolute, functions left out). */
 export interface WindowSpec {
   view?: string;
+  /** Which export of the view file is the component (default: "default"). */
+  viewExport?: string;
   html?: string;
   url?: string;
   title?: string;
@@ -498,9 +520,30 @@ function emit(item: ShowItem) {
 /** Where a window opens: a corner or the centre of the screen, at the mouse, or a point. */
 export type Position = "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "cursor" | { x: number; y: number };
 
+/** A React component a script imports from a .tsx file (it runs in the window, not in the script). */
+export type ViewComponent = ((props: any) => unknown) & { [VIEW]?: ViewRef };
+
+/** Marks what a script imports from a view file: the file and the export it names. */
+export const VIEW = Symbol.for("yenae-script.view");
+export interface ViewRef {
+  file: string;
+  export: string;
+}
+
+/** The view file and export a window shows. */
+function viewRef(view: string | ViewComponent, caller: string | undefined): ViewRef {
+  if (typeof view === "string") return { file: fromCaller(view, caller), export: "default" };
+  const ref = typeof view === "function" ? view[VIEW] : undefined;
+  if (!ref) throw new Error('A window\'s view is a component imported from a .tsx file (one without defineScript), or its path: window({ view: "./timer.tsx" }).');
+  return ref;
+}
+
 export interface WindowOptions<S = unknown> {
-  /** A React component file (default export), e.g. "./timer.tsx", next to the script. */
-  view?: string;
+  /**
+   * The window's React component: imported from a .tsx file (`import Timer from "./timer"`,
+   * then `view: Timer`), or that file's path ("./timer.tsx", its default export).
+   */
+  view?: string | ViewComponent;
   /** Or a plain HTML file next to the script. */
   html?: string;
   /** Or any web address (gets no `state`, `api` or events). */
@@ -563,7 +606,8 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
   const u = ui();
   const sources = [options.view, options.html, options.url].filter(Boolean);
   if (sources.length !== 1) throw new Error("A window needs one of view, html or url: window({ view: \"./my-view.tsx\" }).");
-  const key = options.id ?? String(sources[0]);
+  const view = options.view ? viewRef(options.view, caller) : undefined;
+  const key = options.id ?? (view ? `${view.file}#${view.export}` : String(sources[0]));
   const existing = windows.get(key);
   if (existing) {
     const { state, ...rest } = options;
@@ -583,7 +627,8 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
 
   const spec: WindowSpec = {
     ...pickSettable(options),
-    view: options.view && fromCaller(options.view, caller),
+    view: view?.file,
+    viewExport: view?.export,
     html: options.html && fromCaller(options.html, caller),
     url: options.url,
     frame: options.frame,

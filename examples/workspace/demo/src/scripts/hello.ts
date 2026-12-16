@@ -10,7 +10,7 @@ export default defineScript({
     mood: { type: "select", label: "Mood", options: ["calm", "excited"], default: "calm" },
     shout: { type: "boolean", label: "Shout" },
   },
-  async run({ name, times, mood, shout }) {
+  async run({ params: { name, times, mood, shout } }) {
     for (let i = 1; i <= times; i++) {
       console.log(`Hello ${name} (${i}/${times})`);
       await Bun.sleep(300);

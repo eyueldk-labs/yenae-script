@@ -72,6 +72,7 @@ export class Engine {
         return script && project ? { pkgDir: project.dir, name: script.name, icon: script.icon } : undefined;
       },
       runtime: () => runtimeDir(this.dataDir),
+      note: (run, text) => this.runs.note(run, text),
     });
     this.runs.ui = this.ui;
     this.scheduler = new Scheduler(this.store, (s) => this.runScheduled(s));

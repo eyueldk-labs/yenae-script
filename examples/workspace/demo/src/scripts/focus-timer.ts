@@ -1,4 +1,5 @@
 import { defineScript, window, tray, hotkey, notify } from "@yenae/script";
+import Timer from "./timer";
 
 // A small always-on-top timer window, with a tray icon and a hotkey to pause.
 export default defineScript({
@@ -8,11 +9,11 @@ export default defineScript({
   params: {
     minutes: { type: "number", label: "Minutes", min: 1, max: 120, default: 25 },
   },
-  async run({ minutes }) {
+  async run({ params: { minutes } }) {
     let left = minutes * 60;
     let paused = false;
     const win = await window({
-      view: "./timer.tsx",
+      view: Timer,
       size: [260, 120],
       at: "top-right",
       onTop: true,
