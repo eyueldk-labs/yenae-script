@@ -12,6 +12,7 @@ import { openInEditor } from "./launch";
 import { AGENTS, agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery, toPosix } from "./paths";
+import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
 import type { RunSource, RunSummary } from "./db";
 import { normalizeLayout, type Layout } from "./layout";
 
@@ -435,16 +436,25 @@ export class Engine {
     return normalizeLayout(this.store.getValue(this.layoutKey), this.scripts.map((s) => s.id));
   }
 
-  /** A script's code, for the app's editor. */
-  readSource(scriptId: string) {
-    this.script(scriptId);
-    return readFileSync(this.script(scriptId).file, "utf8");
+  private projectOf(scriptId: string) {
+    const script = this.script(scriptId);
+    return { script, project: this.projects.find((p) => p.id === script.project)! };
   }
 
-  /** Saves a script's code and says whether it still loads (the error if not). */
-  async writeSource(scriptId: string, text: string) {
-    this.script(scriptId);
-    writeFileSync(this.script(scriptId).file, text);
+  /** The files of a script's package, for the app's editor; `main` is where defineScript is. */
+  packageFiles(scriptId: string) {
+    const { script, project } = this.projectOf(scriptId);
+    return { package: project.name, main: toPosix(relative(project.dir, script.file)), files: listPackageFiles(project.dir) };
+  }
+
+  /** One file of a script's package (`path` is package-relative). */
+  readFile(scriptId: string, path: string) {
+    return readPackageFile(this.projectOf(scriptId).project.dir, path);
+  }
+
+  /** Saves a file of a script's package and says whether the script still loads (the error if not). */
+  async writeFile(scriptId: string, path: string, text: string) {
+    writePackageFile(this.projectOf(scriptId).project.dir, path, text);
     await this.rescan();
     this.restartAlwaysOn(scriptId);
     return { error: this.scripts.find((x) => x.id === scriptId)?.error ?? null };

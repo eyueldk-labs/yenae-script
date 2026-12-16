@@ -60,6 +60,21 @@ test("scan finds each script a package exports, with its form", () => {
   expect(engine.script("q").error).toContain("does-not-exist");
 });
 
+test("the editor sees the package's own files, not installs or lockfiles", async () => {
+  const { main, files } = engine.packageFiles("p#hi");
+  expect(main).toBe("src/scripts/hi.ts");
+  const paths = files.map((f) => f.path);
+  expect(paths).toContain("src/index.ts");
+  expect(paths).toContain("package.json");
+  expect(paths.some((p) => p.startsWith("node_modules/") || p.startsWith(".") || p === "bun.lock")).toBe(false);
+  expect(engine.readFile("p#hi", "src/index.ts").text).toContain("./scripts/hi");
+  expect(() => engine.readFile("p#hi", "../q/package.json")).toThrow();
+  const hi = engine.readFile("p#hi", "src/scripts/hi.ts").text!;
+  expect((await engine.writeFile("p#hi", "src/scripts/hi.ts", hi.replace("Says hi", "Says hello"))).error).toBeNull();
+  expect(engine.script("p#hi").description).toBe("Says hello");
+  await engine.writeFile("p#hi", "src/scripts/hi.ts", hi);
+});
+
 test("a run asks, gets an answer and shows results", async () => {
   const run = engine.run("p#ask", { n: "5" }, "manual");
   // Wait for the question.

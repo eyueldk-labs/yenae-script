@@ -212,9 +212,14 @@ export class Api {
   /** Moves a script to the trash; `trash` restores it. */
   deleteScript = (script: string) => this.req<{ trash: string }>("/api/script/delete", { script });
   restoreScript = (trash: string) => this.req<{ id: string }>("/api/script/restore", { trash });
-  readSource = (script: string) => this.req<{ text: string }>(`/api/script/source?id=${encodeURIComponent(script)}`);
-  /** Saves a script's code; `error` says why it doesn't load, if it doesn't. */
-  writeSource = (script: string, text: string) => this.req<{ error: string | null }>("/api/script/source", { script, text });
+  /** The files of a script's package (paths are package-relative); `main` is the script's own file. */
+  packageFiles = (script: string) =>
+    this.req<{ package: string; main: string; files: { path: string; size: number }[] }>(`/api/script/files?id=${encodeURIComponent(script)}`);
+  /** A file's text, or `reason` it can't be shown. */
+  readFile = (script: string, path: string) =>
+    this.req<{ text: string | null; reason?: string }>(`/api/script/file?id=${encodeURIComponent(script)}&path=${encodeURIComponent(path)}`);
+  /** Saves a file of the script's package; `error` says why the script doesn't load, if it doesn't. */
+  writeFile = (script: string, path: string, text: string) => this.req<{ error: string | null }>("/api/script/file", { script, path, text });
   aiClients = () => this.req<import("./AiConnect").AiClient[]>("/api/ai");
   connectAi = (id: string) => this.req<import("./AiConnect").AiClient[]>("/api/ai/connect", { id });
   /** In VS Code or Cursor if installed, else the system's default app for .ts files. */
