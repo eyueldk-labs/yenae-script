@@ -1,4 +1,4 @@
-import { defineScript, text, folder, show } from "@yenae/script";
+import { defineScript, show } from "@yenae/script";
 import { extensionFiles, checkTarget, mirror } from "../lib/mirror";
 
 export default defineScript({
@@ -6,8 +6,8 @@ export default defineScript({
   description: "Download an extension zip and mirror it into its unpacked folder.",
   icon: "download",
   params: {
-    zipUrl: text({ placeholder: "https://example.com/extension.zip" }).label("Zip URL"),
-    target: folder().label("Extension folder"),
+    zipUrl: { label: "Zip URL", placeholder: "https://example.com/extension.zip" },
+    target: { type: "folder", label: "Extension folder" },
   },
   schedule: { every: "10m" },
   async run({ zipUrl, target }) {
@@ -26,9 +26,10 @@ export default defineScript({
 
     const { written, removed } = mirror(target, files);
     for (const r of removed) console.log(`Removed ${r}`);
-    show.markdown(
-      `**${manifest.name}** ${current?.version && current.version !== manifest.version ? `${current.version} → ` : ""}${manifest.version}  \n` +
+    show({
+      markdown:
+        `**${manifest.name}** ${current?.version && current.version !== manifest.version ? `${current.version} → ` : ""}${manifest.version}  \n` +
         `${written} files copied, ${removed.length} removed. Reload the extension in chrome://extensions to apply.`,
-    );
+    });
   },
 });

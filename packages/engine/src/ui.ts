@@ -16,7 +16,7 @@ import { buildView } from "./views";
 
 /** Engine -> shell. */
 export type ToShell =
-  | { op: "window.open"; req: number; label: string; run: string; dir?: string; entry?: string; files?: Record<string, string>; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
+  | { op: "window.open"; req: number; label: string; run: string; dir?: string; entry?: string; files?: Record<string, string>; runtime?: string; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
   | { op: "window.set"; label: string; options: Partial<WindowSpec> }
   | { op: "window.send"; label: string; msg: { kind: "state"; state: unknown } | { kind: "emit"; name: string; data: unknown } | { kind: "reply"; call: number; value?: unknown; error?: string } }
   | { op: "window.focus"; label: string }
@@ -105,8 +105,9 @@ export class Ui {
             if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
             await this.request({ op: "window.open", req: 0, ...base, url });
           } else {
-            const built = await buildView(view ?? html!, s.pkgDir, await this.deps.runtime());
-            await this.request({ op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files });
+            const runtime = await this.deps.runtime();
+            const built = await buildView(view ?? html!, s.pkgDir, runtime);
+            await this.request({ op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime });
           }
         } catch (e) {
           this.items.delete(label);

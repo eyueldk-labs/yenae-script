@@ -235,7 +235,7 @@ export function Show({ item }: { item: ShowItem }) {
 const cell = (v: unknown) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
 export function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unknown) => void }) {
-  const [text, setText] = useState(req.kind === "text" ? (req.default ?? "") : "");
+  const [text, setText] = useState(req.kind === "text" || req.kind === "file" || req.kind === "folder" || req.kind === "number" ? String(req.default ?? "") : "");
   const input = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
   useEffect(() => input.current?.focus(), []);
   const qid = useId();
@@ -267,7 +267,7 @@ export function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unkn
         </div>
         <div className="choices">
           {req.options.map((o, i) => (
-            <button key={o.value} autoFocus={i === 0} onClick={() => onAnswer(o.value)}>
+            <button key={o.value} className={o.value === req.default ? "primary" : ""} autoFocus={req.default === undefined ? i === 0 : o.value === req.default} onClick={() => onAnswer(o.value)}>
               {o.label}
             </button>
           ))}
@@ -297,8 +297,10 @@ export function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unkn
             id="ask-input"
             ref={input}
             className="grow"
-            type={req.kind === "text" && req.secret ? "password" : "text"}
-            placeholder={isPath ? `${req.kind === "file" ? "File" : "Folder"} path` : ""}
+            type={req.kind === "text" && req.secret ? "password" : req.kind === "number" ? "number" : "text"}
+            min={req.kind === "number" ? req.min : undefined}
+            max={req.kind === "number" ? req.max : undefined}
+            placeholder={isPath ? `${req.kind === "file" ? "File" : "Folder"} path` : req.kind === "text" ? (req.placeholder ?? "") : ""}
             value={text}
             onChange={(e) => setText(e.target.value)}
           />

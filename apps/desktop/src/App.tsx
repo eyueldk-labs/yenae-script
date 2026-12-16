@@ -15,6 +15,13 @@ import { preferredHarness } from "./Dialogs";
 import { setHueIds } from "./icons";
 import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
 
+/** "2 scripts are in an older layout…" / "1 script was written for an older version…". */
+function oldScriptsNote(layout: number, api: number) {
+  const n = (k: number) => (k === 1 ? "1 script" : `${k} scripts`);
+  if (layout && !api) return `${n(layout)} ${layout === 1 ? "is" : "are"} in an older layout the app no longer reads.`;
+  return `${n(layout + api)} ${layout + api === 1 ? "was" : "were"} written for an older version of the app.`;
+}
+
 export function App() {
   const [api, setApi] = useState<Api | null>(null);
   const [state, setState] = useState<State | null>(null);
@@ -431,11 +438,9 @@ export function App() {
           </div>
         )}
         <main className="catalog-body" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}>
-          {!query && state.legacy.length > 0 && (
+          {!query && state.legacy.length + (state.oldApi?.length ?? 0) > 0 && (
             <div className="update-bar note-bar legacy-bar" role="status">
-              <span className="grow">
-                {state.legacy.length === 1 ? "1 script is" : `${state.legacy.length} scripts are`} in an older layout the app no longer reads.
-              </span>
+              <span className="grow">{oldScriptsNote(state.legacy.length, state.oldApi?.length ?? 0)}</span>
               {preferredHarness(state.harnesses) ? (
                 <button
                   className="primary small-btn"

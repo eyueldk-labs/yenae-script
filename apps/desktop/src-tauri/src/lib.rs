@@ -1,6 +1,8 @@
-//! The desktop shell: a window, a tray icon, a global hotkey, autostart and updates.
-//! All script work happens in the engine, a Bun process started here as a sidecar.
+//! The desktop shell: a window, a tray icon, a global hotkey, autostart and updates, and
+//! scripts' own windows, tray icons and hotkeys (script_ui.rs). All script work happens in
+//! the engine, a Bun process started here as a sidecar.
 
+mod script_ui;
 mod updates;
 
 use std::sync::{
@@ -249,6 +251,13 @@ fn chrono_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// A JSON line to the engine (its stdin): what happened in a script's window, tray icon or hotkey.
+pub(crate) fn to_engine(app: &AppHandle, msg: &serde_json::Value) {
+    if let Some(r) = app.state::<Engine>().running.lock().unwrap().as_mut() {
+        let _ = r.child.write(format!("{msg}\n").as_bytes());
+    }
+}
+
 pub(crate) fn engine_info_value(app: &AppHandle) -> Option<serde_json::Value> {
     app.state::<Engine>().info.lock().unwrap().clone()
 }
@@ -358,6 +367,7 @@ fn try_start_engine(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             "--data".into(),
             data.to_string_lossy().to_string(),
             "--exit-with-stdin".into(),
+            "--ui-stdio".into(),
         ])
         .spawn()?;
     let exited = Arc::new(AtomicBool::new(false));
@@ -373,7 +383,9 @@ fn try_start_engine(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             match event {
                 CommandEvent::Stdout(line) => {
                     let line = String::from_utf8_lossy(&line);
-                    if let Some(json) = line.trim().strip_prefix("YENAE_READY ") {
+                    if let Some(json) = line.trim().strip_prefix("YENAE_UI ") {
+                        script_ui::from_engine(&handle, json);
+                    } else if let Some(json) = line.trim().strip_prefix("YENAE_READY ") {
                         if let Ok(v) = serde_json::from_str(json) {
                             *handle.state::<Engine>().info.lock().unwrap() = Some(v);
                         }
@@ -389,6 +401,8 @@ fn try_start_engine(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     *handle.state::<Engine>().exit_code.lock().unwrap() = p.code;
                     log_line(&handle, &format!("engine exited ({:?})", p.code));
                     exited.store(true, Ordering::SeqCst);
+                    // Its scripts ended with it: close their windows, tray icons and hotkeys.
+                    script_ui::close_all(&handle);
                 }
                 _ => {}
             }
@@ -442,14 +456,16 @@ pub fn run() {
         ))
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    if event.state() == ShortcutState::Pressed && !script_ui::hotkey_pressed(app, shortcut) {
                         toggle_main(app);
                     }
                 })
                 .build(),
         )
         .manage(Engine::default())
+        .manage(script_ui::ScriptUi::default())
+        .register_uri_scheme_protocol(script_ui::SCHEME, script_ui::serve)
         .invoke_handler(tauri::generate_handler![
             engine_info,
             engine_status,
@@ -461,7 +477,8 @@ pub fn run() {
             ui_ready,
             dismiss_whats_new,
             set_tray_scripts,
-            show_window
+            show_window,
+            script_ui::script_msg
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -521,7 +538,13 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Closing the main window keeps the app (and schedules) running in the tray.
-            // A script's page window really closes, so "Open its page" makes a new one.
+            // A script's window really closes, and its script hears about it.
+            if window.label().starts_with("s-") {
+                if let WindowEvent::Destroyed = event {
+                    script_ui::window_closed(window.app_handle(), window.label());
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }

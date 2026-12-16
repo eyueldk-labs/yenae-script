@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
+import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
 import { isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -8,7 +8,6 @@ import { Thread, Transcript } from "./Transcript";
 import { modalOpen, preferredHarness } from "./Dialogs";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
-import { openPage } from "./PageHost";
 import { Menu, type MenuEntry } from "./Menu";
 import { Glyph, hueOf } from "./icons";
 import { MOD, SOURCE, STATUS, agentOf, fmtAgo, fmtDur, fmtParams, isLive, lastLabel } from "./fmt";
@@ -352,11 +351,6 @@ export function Panel({
             <Glyph script={script} size={22} />
           </span>
           <h2 className="grow">{script.name}</h2>
-          {script.page && (
-            <button className="ib" title="Open its page" aria-label="Open its page" onClick={() => openPage(script).catch((e) => setMsg({ text: String(e?.message ?? e), tone: "bad" }))}>
-              <AppWindow size={16} />
-            </button>
-          )}
           <button className="ib" title="Edit" aria-label="Edit" onClick={() => onEdit()}>
             <Pencil size={16} />
           </button>
@@ -460,7 +454,24 @@ export function Panel({
         {tab === "run" && (
           <div role="tabpanel" id="panel-run" aria-labelledby="tab-run" className="run-tab">
             {failFirst && output}
-            {script.error && (
+            {script.oldApi && (
+              <div className={`result-box ${script.error ? "failed" : "note"}`}>
+                <b className={`result-title${script.error ? " bad-text" : ""}`}>This script was written for an older version of the app.</b>
+                {agent ? (
+                  <div className="row wrap after-run">
+                    <button
+                      className="primary"
+                      onClick={() => onEdit(`Update this script to the current script API, as described in "Updating old scripts" in AGENTS.md. Keep what it does the same.`)}
+                    >
+                      Ask {short(agent.name)} to update it
+                    </button>
+                  </div>
+                ) : (
+                  <span className="muted small">Install an AI agent such as Claude Code to update it.</span>
+                )}
+              </div>
+            )}
+            {script.error && !script.oldApi && (
               <div className="result-box failed">
                 <b className="result-title bad-text">This script can't be opened. It has a mistake in it.</b>
                 <details className="tech">
