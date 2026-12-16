@@ -13,7 +13,6 @@ import { AGENTS, agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery, toPosix } from "./paths";
 import type { RunSource, RunSummary } from "./db";
-import { normalizeLayout, type Layout } from "./layout";
 
 export interface Settings {
   workspace: string;
@@ -305,7 +304,7 @@ export class Engine {
 
   /**
    * After an agent reorganised scripts (see "Update my scripts"), .yenae/moves.json says which
-   * old script id is which new one: their history, schedule, place and settings follow, once.
+   * old script id is which new one: their history, schedule and settings follow, once.
    */
   private applyMovesFile() {
     const path = join(this.settings.workspace, ".yenae", "moves.json");
@@ -322,18 +321,12 @@ export class Engine {
     }
   }
 
-  /** Scripts that moved: their history, schedule, place and settings follow. */
+  /** Scripts that moved: their history, schedule and settings follow. */
   private applyMoves(moved: Record<string, string>) {
     const entries = Object.entries(moved);
     if (!entries.length) return;
     const to = (id: string) => moved[id] ?? id;
     for (const [from, dest] of entries) this.store.renameScript(from, dest);
-    const layout = this.store.getValue(this.layoutKey) as Layout | null;
-    if (layout?.items)
-      this.store.setValue(this.layoutKey, {
-        favourites: (layout.favourites ?? []).map(to),
-        items: layout.items.map((i) => (i.type === "folder" ? { ...i, scripts: i.scripts.map(to) } : { ...i, id: to(i.id) })),
-      });
     const st = this.readStartup();
     this.writeStartup({ ...st, scripts: Object.fromEntries(Object.entries(st.scripts).map(([k, v]) => [to(k), v])) });
     const presets = this.presets();
@@ -393,7 +386,6 @@ export class Engine {
       scripts: this.scripts.map(({ path, ...s }) => s),
       // Each schedule carries its last run, so a failing one can't hide behind its interval.
       schedules: this.store.schedules().map((s) => ({ ...s, last: this.lastRun(s.lastRunId) })),
-      layout: this.layout(),
       // The newest run of every script, for tiles and the list view.
       lastRuns: Object.fromEntries(
         this.store.lastRuns().map((r) => [r.script, this.runs.live.has(r.id) ? summarize(this.runs.get(r.id)!) : r]),
@@ -427,14 +419,6 @@ export class Engine {
     return { busy: false };
   }
 
-  private get layoutKey() {
-    return `layout:${this.settings.workspace}`;
-  }
-
-  layout(): Layout {
-    return normalizeLayout(this.store.getValue(this.layoutKey), this.scripts.map((s) => s.id));
-  }
-
   /** A script's code, for the app's editor. */
   readSource(scriptId: string) {
     this.script(scriptId);
@@ -456,7 +440,7 @@ export class Engine {
 
   /**
    * Deletes a script: anything it has running stops, its schedule is turned off, and the
-   * file moves to `.yenae/trash/` (with its schedule and place in the layout) so it can be
+   * file moves to `.yenae/trash/` (with its schedule) so it can be
    * put back. Returns the id to restore it with.
    */
   /**
@@ -493,12 +477,12 @@ export class Engine {
     mkdirSync(join(dir, "files"), { recursive: true });
     if (alone) renameSync(project.dir, join(dir, "files", "package"));
     else renameSync(script.file, join(dir, "files", "script"));
-    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, alwaysOn, presets, layout: this.layout() }, null, 2));
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, alwaysOn, presets }, null, 2));
     await this.rescan();
     return trashId;
   }
 
-  /** Puts a deleted script back: its files, its schedule (if it was on), settings and place. */
+  /** Puts a deleted script back: its files, its schedule (if it was on), and settings. */
   async restoreScript(trashId: string) {
     if (!/^\d+$/.test(trashId)) throw new Error("Nothing to restore.");
     const dir = join(this.trashDir, trashId);
@@ -510,7 +494,6 @@ export class Engine {
       startup?: Record<string, unknown> | null;
       alwaysOn?: Record<string, unknown> | null;
       presets?: Preset[];
-      layout: Layout;
     };
     const pkgDir = insideWorkspace(this.settings.workspace, meta.project);
     if (!meta.removed) {
@@ -530,7 +513,6 @@ export class Engine {
     if (meta.startup) this.setStartup(meta.script, true, meta.startup);
     if (meta.alwaysOn) this.setAlwaysOn(meta.script, true, meta.alwaysOn);
     if (meta.presets?.length) this.setPresets(meta.script, meta.presets);
-    this.saveLayout(meta.layout);
     return meta.script;
   }
 
@@ -542,13 +524,6 @@ export class Engine {
         if (Date.now() - statSync(p).mtimeMs > 30 * 86_400_000) rmSync(p, { recursive: true, force: true });
       }
     } catch {}
-  }
-
-  saveLayout(raw: unknown) {
-    const layout = normalizeLayout(raw, this.scripts.map((s) => s.id));
-    this.store.setValue(this.layoutKey, layout);
-    for (const l of this.changeListeners) l();
-    return layout;
   }
 
   private lastRun(id: string | null) {

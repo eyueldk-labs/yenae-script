@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Plus, Search, Settings, Sparkles, X } from "lucide-react";
-import { Api, EngineError, connect, isTauri, type EngineStatus, type Layout, type RunDetail, type RunEvent, type State } from "./api";
+import { Api, EngineError, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
 import { defaults, missing } from "./Form";
 import { ConfirmDeleteDialog, EditScriptDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
-import { Home, attentionOf } from "./Home";
+import { Home, attentionOf, packagesOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
 import { isLive } from "./fmt";
 import { store } from "./store";
@@ -162,17 +162,13 @@ export function App() {
     if (selected && state.moved[selected]) setSelected(state.moved[selected]!);
   }, [state?.moved]);
 
-  // The tray's right-click menu has Scripts, laid out like the home screen, to run one without opening the window.
+  // The tray's right-click menu has Scripts, grouped by package like the home screen, to run
+  // one without opening the window. A package with one script is just that script.
   const trayItems = state
     ? JSON.stringify(
-        // Folders first, then loose scripts, as on the home screen.
-        [...state.layout.items.filter((i) => i.type === "folder"), ...state.layout.items.filter((i) => i.type === "script")].flatMap((it): unknown[] => {
-          const named = (id: string) => {
-            const s = state.scripts.find((x) => x.id === id);
-            return s ? [{ id, name: s.name, presets: (state.presets[id] ?? []).map((p) => p.name) }] : [];
-          };
-          if (it.type === "script") return named(it.id).map((s) => ({ type: "script", ...s }));
-          return [{ type: "folder", name: it.name, scripts: it.scripts.flatMap(named) }];
+        packagesOf(state).map((p) => {
+          const scripts = p.scripts.map((s) => ({ id: s.id, name: s.name, presets: (state.presets[s.id] ?? []).map((x) => x.name) }));
+          return scripts.length === 1 ? { type: "script", ...scripts[0] } : { type: "folder", name: p.name, scripts };
         }),
       )
     : "";
@@ -265,12 +261,6 @@ export function App() {
     // Keyboard users go back to the card the panel came from.
     if (openedByKeyboard.current)
       requestAnimationFrame(() => ((was && document.querySelector<HTMLElement>(`[data-tile][data-id="${CSS.escape(was)}"]`)) || search.current)?.focus({ preventScroll: true }));
-  };
-
-  const saveLayout = (l: Layout) => {
-    if (!api) return;
-    setState((s) => (s ? { ...s, layout: l } : s));
-    api.saveLayout(l).then((saved) => setState((s) => (s ? { ...s, layout: saved } : s))).catch((e) => setError(e.message));
   };
 
   // Run from the catalog with the form's last values; a missing value opens the form instead.
@@ -531,8 +521,6 @@ export function App() {
             api={api}
             state={state}
             runs={runs}
-            layout={state.layout}
-            onLayout={saveLayout}
             selected={selected}
             onOpen={(id, focus) => open(id, { focus })}
             onRun={quickRun}
@@ -570,8 +558,6 @@ export function App() {
           runs={runs}
           setRuns={setRuns}
           opening={opening}
-          layout={state.layout}
-          onLayout={saveLayout}
           wide={wide}
           onWide={() => setWide((w) => !w)}
           onClose={close}

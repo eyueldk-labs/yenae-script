@@ -30,8 +30,7 @@ photo-tools/
 - A new script usually gets a package of its own; put scripts that belong together in one package.
 - Add npm packages with \`bun add <pkg>\` inside the package. The app installs when package.json changes.
 - Every package depends on \`"@yenae/script": "file:../.yenae/sdk"\` (the app's SDK).
-- Scripts run with Bun from their package folder. (How scripts are grouped in the app's
-  launcher is separate, and kept by the app.)
+- Scripts run with Bun from their package folder. The app shows scripts grouped by package.
 
 ## Writing a script
 

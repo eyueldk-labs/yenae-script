@@ -1,6 +1,6 @@
 # Yenae Script
 
-A small desktop app for your own TypeScript scripts. Pick a script, fill in its form, run it, and watch the output. Scripts can ask questions while they run, show tables and markdown, and run on a schedule from the tray. Each script is a card that says what it does; drag scripts onto each other to make groups, and into any order. The tray's right-click menu runs any script, laid out the same way. Click one and its form opens beside the list. Anything that needs you, a question waiting for an answer or a schedule that failed, shows at the top in plain words. Local agents (Claude Code, Codex, …) can write and run scripts through its MCP server.
+A small desktop app for your own TypeScript scripts. Pick a script, fill in its form, run it, and watch the output. Scripts can ask questions while they run, show tables and markdown, and run on a schedule from the tray. Each script is a card that says what it does, grouped by its package. The tray's right-click menu runs any script, grouped the same way. Click one and its form opens beside the list. Anything that needs you, a question waiting for an answer or a schedule that failed, shows at the top in plain words. Local agents (Claude Code, Codex, …) can write and run scripts through its MCP server.
 
 ## How scripts are organised
 
@@ -19,7 +19,7 @@ yenae-scripts/
   .mcp.json               # points agents at the app's MCP server
 ```
 
-The app runs `bun install` in a package when its `package.json` changes. Scripts in an older layout (loose files, or packages with a `scripts/` folder and no entry) aren't read; the app offers to have your agent convert them, and the agent records old → new ids in `.yenae/moves.json` so history, schedules, groups and presets follow.
+The app runs `bun install` in a package when its `package.json` changes. Scripts in an older layout (loose files, or packages with a `scripts/` folder and no entry) aren't read; the app offers to have your agent convert them, and the agent records old → new ids in `.yenae/moves.json` so history, schedules and presets follow.
 
 ```ts
 import { defineScript, text, folder, ask, show } from "@yenae/script";
@@ -36,7 +36,7 @@ export default defineScript({
 });
 ```
 
-A file without `defineScript` runs top to bottom with no form. Groups and order are kept by the app, not on disk, so arranging never moves a file; a script can be in several groups. The app writes the full API into `AGENTS.md` in your scripts folder (source: `packages/engine/src/workspace.ts`).
+A file without `defineScript` runs top to bottom with no form. The app groups scripts by package: put scripts that belong together in one package. The app writes the full API into `AGENTS.md` in your scripts folder (source: `packages/engine/src/workspace.ts`).
 
 ## Agents
 

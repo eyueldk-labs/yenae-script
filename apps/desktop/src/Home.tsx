@@ -1,15 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronLeft, Clock, Ellipsis, FolderOpen, FolderPlus, Pencil } from "lucide-react";
-import type { Api, Layout, LayoutItem, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
+import { useMemo, useRef, useState } from "react";
+import { Clock, Ellipsis } from "lucide-react";
+import type { Api, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
 import { Glyph, hueOf } from "./icons";
-import { preferredHarness } from "./Dialogs";
 import { Menu, type MenuEntry } from "./Menu";
-import { NewFolderDialog } from "./Dialogs";
 import { defaults, fmtValue, labelOf, splitUnit, startValues } from "./Form";
 import { fmtAgo, fmtEvery, fmtEveryShort, lastLabel, isLive } from "./fmt";
-import { folderOf, folderWith, foldersOf, moveFolder, moveScript, moveToFolder, renameFolder, toggleInFolder, ungroup, type Target } from "./layoutOps";
 
-type Folder = Extract<LayoutItem, { type: "folder" }>;
 type Badge = { kind: "failed" | "waiting" | "running" | "error"; text: string } | null;
 
 
@@ -26,12 +22,20 @@ export function badgeOf(script: Script, state: State, runs: Record<string, RunDe
   return null;
 }
 
+/** Scripts grouped by their package, packages by name; scripts keep their package's order. */
+export function packagesOf(state: Pick<State, "scripts" | "projects">) {
+  const name = new Map(state.projects.map((p) => [p.id, p.name]));
+  const by = new Map<string, Script[]>();
+  for (const s of state.scripts) by.set(s.project, [...(by.get(s.project) ?? []), s]);
+  return [...by]
+    .map(([id, scripts]) => ({ id, name: name.get(id) ?? id, scripts }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));
+}
+
 export function Home({
   api,
   state,
   runs,
-  layout,
-  onLayout,
   selected,
   onOpen,
   onRun,
@@ -43,8 +47,6 @@ export function Home({
   api: Api;
   state: State;
   runs: Record<string, RunDetail>;
-  layout: Layout;
-  onLayout: (l: Layout) => void;
   selected: string | null;
   onOpen: (id: string, focus: boolean) => void;
   onRun: (id: string) => void;
@@ -54,94 +56,38 @@ export function Home({
   onClearSearch: () => void;
 }) {
   const byId = useMemo(() => new Map(state.scripts.map((s) => [s.id, s])), [state.scripts]);
-  const [openFolder, setOpenFolder] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [menu, setMenu] = useState<{ x: number; y: number; id: string; folder?: boolean } | null>(null);
-  const drag = useRef<{ id: string; folder: boolean; fav: boolean; from?: string } | null>(null);
-  const [drop, setDrop] = useState<{ ref: string; kind: string } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
 
-  // A folder that no longer exists can't stay open.
-  useEffect(() => {
-    if (openFolder && !layout.items.some((i) => i.id === openFolder)) setOpenFolder(null);
-  }, [layout, openFolder]);
+  const packages = useMemo(() => packagesOf(state), [state.scripts, state.projects]);
+  const pkgOf = useMemo(() => new Map(packages.flatMap((p) => p.scripts.map((s) => [s.id, p] as const))), [packages]);
+  // "in Photo tools" for a script that shares its package with others.
+  const pkgName = (id: string) => {
+    const p = pkgOf.get(id);
+    return p && p.scripts.length > 1 ? p.name : undefined;
+  };
 
   const badge = (s: Script) => badgeOf(s, state, runs);
   const last = (id: string): RunSummary | null => {
     const r = state.lastRuns[id];
     return r ? (runs[r.id] ?? r) : null;
   };
-  const folderName = (id: string) => foldersOf(layout, id).map((f) => f.name).join(", ") || undefined;
-
-  // ---- search: every script, flat, folders included ----
+  // ---- search: every script, flat ----
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const results = useMemo(() => {
     if (!words.length) return [];
     return state.scripts.filter((s) => {
-      const hay = [s.name, s.description ?? "", s.id, folderName(s.id) ?? "", ...Object.entries(s.params).map(([k, p]) => labelOf(k, p))].join(" ").toLowerCase();
+      const hay = [s.name, s.description ?? "", s.id, pkgOf.get(s.id)?.name ?? "", ...Object.entries(s.params).map(([k, p]) => labelOf(k, p))].join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [query, state.scripts, layout]);
-
-  // ---- drag and drop ----
-  // Left or right edge of a tile: drop beside it. Its middle: drop into it (makes or fills a folder).
-  const zone = (e: React.DragEvent, inFav: boolean) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width;
-    if (inFav || drag.current?.folder) return x < 0.5 ? "before" : "after";
-    return x < 0.28 ? "before" : x > 0.72 ? "after" : "into";
-  };
-  const onTileDrop = (ref: string, refIsFolder: boolean, inFav: boolean, kind: string, refIn?: string) => {
-    const d = drag.current;
-    drag.current = null;
-    setDrop(null);
-    if (!d || d.id === ref) return;
-    if (d.folder) {
-      if (!refIsFolder && folderOf(layout, ref)) return;
-      onLayout(moveFolder(layout, d.id, kind as "before" | "after", ref));
-      return;
-    }
-    const { layout: next, created } = moveScript(layout, d.id, { kind, ref, in: refIn === "results" ? undefined : refIn } as Target, d.from);
-    onLayout(next);
-    if (created) {
-      setOpenFolder(created);
-      setRenaming(created);
-    }
-  };
-  const dropZoneProps = (container: "fav" | "items" | string) => ({
-    onDragOver: (e: React.DragEvent) => {
-      if (drag.current && (container !== "fav" || !drag.current.folder)) e.preventDefault();
-    },
-    onDrop: (e: React.DragEvent) => {
-      if (e.defaultPrevented) return;
-      const d = drag.current;
-      drag.current = null;
-      setDrop(null);
-      if (!d) return;
-      e.preventDefault();
-      if (!d.folder && !d.fav) onLayout(moveScript(layout, d.id, { kind: "end", container: container === "items" ? "items" : container }, d.from).layout);
-    },
-  });
+  }, [query, state.scripts, pkgOf]);
 
   // ---- context menu ----
   const scriptMenu = (id: string): MenuEntry[] => {
     const s = byId.get(id)!;
-    const folders = layout.items.filter((i): i is Folder => i.type === "folder");
     return [
       { label: "Open", onSelect: () => onOpen(id, true) },
       { label: state.lastRuns[id] ? "Run again" : "Run", hint: Object.keys(s.params).length ? "same values" : "", onSelect: () => onRun(id), disabled: !!s.error },
       { label: "Edit…", onSelect: () => onEdit(id) },
-      "separator",
-      { heading: "In groups" },
-      ...folders.map((f) => ({ label: f.name, checked: f.scripts.includes(id), onSelect: () => onLayout(toggleInFolder(layout, id, f.id)) })),
-      {
-        label: "New group…",
-        onSelect: () => {
-          const { layout: next, created } = folderWith(layout, id);
-          onLayout(next);
-          setOpenFolder(created);
-          setRenaming(created);
-        },
-      },
       "separator",
       { label: "Show in folder", onSelect: () => api.reveal(id).catch(() => {}) },
       { heading: "For developers" },
@@ -150,58 +96,23 @@ export function Home({
       { label: "Delete…", onSelect: () => onDelete(id) },
     ];
   };
-  const folderMenu = (fid: string): MenuEntry[] => [
-    { label: openFolder === fid ? "Close" : "Open", onSelect: () => toggleFolder(openFolder === fid ? null : fid, fid) },
-    {
-      label: "Rename",
-      onSelect: () => {
-        setOpenFolder(fid);
-        setRenaming(fid);
-      },
-    },
-    { label: "Ungroup", onSelect: () => onLayout(ungroup(layout, fid)) },
-  ];
 
   // ---- tiles ----
-  const scriptTile = (id: string, where: "fav" | "items" | string, meta?: string) => {
+  const scriptTile = (id: string, where: string, meta?: string) => {
     const s = byId.get(id);
     if (!s) return null;
     const b = badge(s);
-    const inFav = where === "fav";
-    const d = drop && drop.ref === id && (inFav ? drop.kind !== "into" : true) ? drop.kind : "";
     const sched = state.schedules.find((x) => x.script === id && x.enabled);
     return (
-      // The card is a container: one big button opens the script, and a star and a menu
-      // button sit in its bottom corner (shown on hover or focus, and on touch screens).
+      // The card is a container: one big button opens the script, and a menu button sits
+      // in its corner (shown on hover or focus, and on touch screens).
       <div
         key={`${where}:${id}`}
-        className={`card ${selected === id ? "sel" : ""} ${b?.kind === "running" ? "is-running" : ""} ${d ? `drop-${d}` : ""}`}
+        className={`card ${selected === id ? "sel" : ""} ${b?.kind === "running" ? "is-running" : ""}`}
         style={{ viewTransitionName: where === "results" ? undefined : `c-${id.replace(/[^a-zA-Z0-9_-]/g, "_")}` }}
-        draggable
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY, id });
-        }}
-        onDragStart={(e) => {
-          drag.current = { id, folder: false, fav: inFav, from: where === "results" ? undefined : where };
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", s.name);
-        }}
-        onDragEnd={() => {
-          drag.current = null;
-          setDrop(null);
-        }}
-        onDragOver={(e) => {
-          const dd = drag.current;
-          if (!dd || dd.id === id || (dd.folder && (inFav || folderOf(layout, id)))) return;
-          e.preventDefault();
-          const k = zone(e, inFav);
-          if (drop?.ref !== id || drop.kind !== k) setDrop({ ref: id, kind: k });
-        }}
-        onDragLeave={() => drop?.ref === id && setDrop(null)}
-        onDrop={(e) => {
-          e.preventDefault();
-          onTileDrop(id, false, inFav, zone(e, inFav), where);
         }}
       >
         <button
@@ -218,9 +129,6 @@ export function Home({
               e.preventDefault();
               const r = e.currentTarget.getBoundingClientRect();
               setMenu({ x: r.left + 20, y: r.bottom, id });
-            } else if (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-              e.preventDefault();
-              nudge(id, where, e.key === "ArrowLeft" ? -1 : 1);
             } else tileKeys(e);
           }}
         >
@@ -261,98 +169,6 @@ export function Home({
     );
   };
 
-  const folderTile = (f: Folder) => {
-    const kids = f.scripts.map((id) => byId.get(id)).filter((x): x is Script => !!x);
-    const bs = kids.map(badge).filter(Boolean) as Exclude<Badge, null>[];
-    const worst = bs.find((b) => b.kind === "failed" || b.kind === "error") ?? bs.find((b) => b.kind === "waiting") ?? bs.find((b) => b.kind === "running");
-    const d = drop?.ref === f.id ? drop.kind : "";
-    return (
-      <button
-        key={f.id}
-        className={`card folder ${openFolder === f.id ? "open" : ""} ${d ? `drop-${d}` : ""}`}
-        data-tile
-        data-id={f.id}
-        draggable
-        aria-expanded={openFolder === f.id}
-        aria-label={`${f.name} group, ${kids.length} script${kids.length === 1 ? "" : "s"}${worst ? `, ${worst.text.toLowerCase()}` : ""}`}
-        onClick={() => toggleFolder(openFolder === f.id ? null : f.id, f.id)}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          setMenu({ x: e.clientX, y: e.clientY, id: f.id, folder: true });
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
-            e.preventDefault();
-            const r = e.currentTarget.getBoundingClientRect();
-            setMenu({ x: r.left + 20, y: r.bottom, id: f.id, folder: true });
-          } else tileKeys(e);
-        }}
-        onDragStart={(e) => {
-          drag.current = { id: f.id, folder: true, fav: false };
-          e.dataTransfer.effectAllowed = "move";
-          e.dataTransfer.setData("text/plain", f.name);
-        }}
-        onDragEnd={() => {
-          drag.current = null;
-          setDrop(null);
-        }}
-        onDragOver={(e) => {
-          if (!drag.current || drag.current.id === f.id) return;
-          e.preventDefault();
-          const k = zone(e, false);
-          if (drop?.ref !== f.id || drop.kind !== k) setDrop({ ref: f.id, kind: k });
-        }}
-        onDragLeave={() => drop?.ref === f.id && setDrop(null)}
-        onDrop={(e) => {
-          e.preventDefault();
-          onTileDrop(f.id, true, false, zone(e, false));
-        }}
-      >
-        <span className="tile-icon folder-icon">
-          <FolderOpen size={19} aria-hidden />
-        </span>
-        <span className="folder-text">
-          <span className="card-name">{f.name}</span>
-          <span className="card-sub">
-            {kids.length} script{kids.length === 1 ? "" : "s"}
-            {worst && (
-              <span className={`folder-note ${worst.kind}`}>
-                {" · "}
-                {worst.kind === "waiting" ? "1 needs you" : worst.kind === "running" ? "1 running" : "1 failed"}
-              </span>
-            )}
-          </span>
-        </span>
-      </button>
-    );
-  };
-
-  /** Put focus back on a tile after a re-render. */
-  const refocus = (id: string, where?: string) =>
-    requestAnimationFrame(() =>
-      document.querySelector<HTMLElement>(`.home [data-tile][data-id="${CSS.escape(id)}"]${where ? `[data-where="${CSS.escape(where)}"]` : ""}`)?.focus(),
-    );
-  // Opening a folder moves focus to its back link; closing returns it to the folder's card.
-  const toggleFolder = (id: string | null, focusId?: string) => {
-    setOpenFolder(id);
-    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(".home .back-link")?.focus());
-    else if (focusId) refocus(focusId);
-  };
-
-  // Alt+Left/Right moves a script one place within its row of tiles (a folder, or the top level).
-  const nudge = (id: string, where: string, d: -1 | 1) => {
-    let next: Layout = layout;
-    {
-      const f = layout.items.find((i) => i.type === "folder" && i.id === where) as Folder | undefined;
-      const list = f ? f.scripts : layout.items.map((i) => i.id);
-      const ref = list[list.indexOf(id) + d];
-      if (!ref) return;
-      next = moveScript(layout, id, { kind: d < 0 ? "before" : "after", ref, in: f ? f.id : "items" } as Target, f ? f.id : "items").layout;
-    }
-    onLayout(next);
-    refocus(id, where);
-  };
-
   // Arrow keys move to the nearest tile in that direction, across sections.
   const root = useRef<HTMLDivElement>(null);
   const tileKeys = (e: React.KeyboardEvent) => {
@@ -378,80 +194,11 @@ export function Home({
     else if (e.key === "ArrowUp") document.querySelector<HTMLElement>(".search input")?.focus();
   };
 
-  const renameBox = (f: Folder) => (
-    <input
-      className="rename"
-      autoFocus
-      defaultValue={f.name === "New group" || f.name === "New folder" ? "" : f.name}
-      placeholder="Group name"
-      aria-label="Group name"
-      onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => {
-        onLayout(renameFolder(layout, f.id, e.currentTarget.value || f.name));
-        setRenaming(null);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") {
-          e.stopPropagation();
-          setRenaming(null);
-        }
-      }}
-    />
-  );
-
-  // A dashed spot at the end of the grid: drop a script on it to start a folder.
-  const [newDrop, setNewDrop] = useState(false);
-  const [folderDialog, setFolderDialog] = useState(false);
-  const newFolderSpot = (
-    <button
-      className={`new-folder ghost ${newDrop ? "over" : ""}`}
-      title="Click, or drop a script here"
-      onClick={() => setFolderDialog(true)}
-      onDragOver={(e) => {
-        if (!drag.current || drag.current.folder) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setNewDrop(true);
-      }}
-      onDragLeave={() => setNewDrop(false)}
-      onDrop={(e) => {
-        const d = drag.current;
-        drag.current = null;
-        setNewDrop(false);
-        setDrop(null);
-        if (!d || d.folder) return;
-        e.preventDefault();
-        e.stopPropagation();
-        const { layout: next, created } = folderWith(layout, d.id);
-        onLayout(next);
-        setOpenFolder(created);
-        setRenaming(created);
-      }}
-    >
-      <FolderPlus size={16} aria-hidden />
-      New group
-    </button>
-  );
-
-  // ---- views ----
   // ---- views ----
   const noScripts = state.scripts.length === 0;
-  const shown = layout.items;
-  const openF = layout.items.find((i): i is Folder => i.type === "folder" && i.id === openFolder) ?? null;
 
   return (
-    <div
-      ref={root}
-      className="home"
-      onKeyDown={(e) => {
-        // Escape closes an open folder before anything else.
-        if (e.key === "Escape" && openFolder && !renaming) {
-          e.stopPropagation();
-          toggleFolder(null, openFolder);
-        }
-      }}
-    >
+    <div ref={root} className="home">
       {noScripts ? (
         <div className="empty">
           <p>No scripts yet.</p>
@@ -469,84 +216,27 @@ export function Home({
             </div>
           ) : (
             <div className="tiles" data-tiles>
-              {results.map((s) => scriptTile(s.id, "results", folderName(s.id) ? `in ${folderName(s.id)}` : undefined))}
+              {results.map((s) => scriptTile(s.id, "results", pkgName(s.id) ? `in ${pkgName(s.id)}` : undefined))}
             </div>
           )}
         </section>
       ) : (
-        <>
-          {openF ? (
-            <section {...dropZoneProps(openF.id)} aria-label={openF.name}>
-              <div className="folder-head">
-                <button
-                  className="ib back-link"
-                  onClick={() => toggleFolder(null, openF.id)}
-                  onDragOver={(e) => drag.current && !drag.current.folder && e.preventDefault()}
-                  onDrop={(e) => {
-                    const d = drag.current;
-                    drag.current = null;
-                    if (!d || d.folder) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    // Out of this folder (it stays in any others).
-                    onLayout(layout.items.some((i) => i.id === openF.id && i.type === "folder" && i.scripts.includes(d.id)) ? toggleInFolder(layout, d.id, openF.id) : layout);
-                  }}
-                >
-                  <ChevronLeft size={18} aria-hidden />
-                  All scripts
-                </button>
-              </div>
-              <div className="folder-title">
-                {renaming === openF.id ? renameBox(openF) : <h2 className="sec">{openF.name}</h2>}
-                {renaming !== openF.id && (
-                  <button className="ib" title="Rename group" aria-label="Rename group" onClick={() => setRenaming(openF.id)}>
-                    <Pencil size={16} aria-hidden />
-                  </button>
-                )}
-              </div>
-              <div className="tiles" data-tiles>
-                {openF.scripts.map((id) => scriptTile(id, openF.id))}
-              </div>
-            </section>
-          ) : (
-          <>
-          <section {...dropZoneProps("items")}>
-            <h2 className="sec">Scripts</h2>
-            {/* Folders first, as a row of chips ending in "New group", then loose scripts. */}
-            {(shown.some((it) => it.type === "folder") || state.scripts.length > 1) && (
-              <div className="folders" data-tiles>
-                {shown.map((it) => (it.type === "folder" ? folderTile(it) : null))}
-                {state.scripts.length > 1 && newFolderSpot}
-              </div>
-            )}
+        packages.map((p) => (
+          <section key={p.id} aria-label={p.name}>
+            <h2 className="sec">{p.name}</h2>
             <div className="tiles" data-tiles>
-              {shown.map((it) => (it.type === "folder" ? null : scriptTile(it.id, "items")))}
+              {p.scripts.map((s) => scriptTile(s.id, p.id))}
             </div>
           </section>
-          </>
-          )}
-        </>
+        ))
       )}
 
-      {folderDialog && (
-        <NewFolderDialog
-          scripts={layout.items.filter((i) => i.type === "script").map((i) => byId.get(i.id)!).filter(Boolean)}
-          onClose={() => setFolderDialog(false)}
-          onCreate={(name, ids) => {
-            let { layout: next, created } = folderWith(layout, ids[0]!, name);
-            for (const id of ids.slice(1)) next = moveToFolder(next, id, created);
-            onLayout(next);
-            setFolderDialog(false);
-            toggleFolder(created);
-          }}
-        />
-      )}
       {menu && (
         <Menu
           x={menu.x}
           y={menu.y}
-          label={menu.folder ? "Group" : "Script"}
-          items={menu.folder ? folderMenu(menu.id) : scriptMenu(menu.id)}
+          label="Script"
+          items={scriptMenu(menu.id)}
           onClose={() => setMenu(null)}
         />
       )}

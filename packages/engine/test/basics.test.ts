@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { coerceParams, defineScript, text, number, boolean, select } from "@yenae/script";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { Store } from "../src/db";
 import { insideWorkspace, parseEvery } from "../src/paths";
 
 describe("parseEvery", () => {
@@ -48,4 +51,14 @@ test("a missing npm package is recognised in Bun's errors, but not paths, aliase
   expect(missingPackage("Cannot find module './lib/x' from 'a.ts'")).toBeNull();
   expect(missingPackage("Cannot find module '@/components/ui/button'")).toBeNull();
   expect(missingPackage("Cannot find module 'node:fs'")).toBeNull();
+});
+
+test("groups saved by older versions are dropped; other saved values stay", () => {
+  const data = mkdtempSync(join(tmpdir(), "yenae-store-"));
+  const a = new Store(data);
+  a.setValue("layout:/ws", { favourites: [], items: [{ type: "folder", id: "g", name: "Daily", scripts: ["x"] }] });
+  a.setValue("moved", { a: "b" });
+  const b = new Store(data);
+  expect(b.getValue("layout:/ws")).toBeNull();
+  expect(b.getValue("moved")).toEqual({ a: "b" });
 });

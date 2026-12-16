@@ -46,8 +46,8 @@ struct Engine {
     failed: Mutex<Option<String>>,
 }
 
-/// The tray's right-click menu: Scripts, with the home screen's folders and scripts in the
-/// same order (one click runs one), then Show and Quit.
+/// The tray's right-click menu: Scripts, grouped by package as on the home screen (one
+/// click runs one), then Show and Quit.
 fn tray_menu(app: &AppHandle, items: &[TrayItem]) -> tauri::Result<Menu<tauri::Wry>> {
     use tauri::image::Image;
     use tauri::menu::{IconMenuItem, PredefinedMenuItem, Submenu};
