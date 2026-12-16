@@ -5,7 +5,7 @@ import { PathField } from "./PathField";
 import { applyUpdate, checkUpdates, noteLines, useUpdateStatus } from "./updates";
 import { AiConnect } from "./AiConnect";
 
-import type { Harness } from "./api";
+import { AgentFields, rememberPick, savedPick } from "./AgentPicker";
 
 let openDialogs = 0;
 /** True while a dialog is open, so page-level shortcuts stand down. */
@@ -81,27 +81,6 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   );
 }
 
-export const store = {
-  harness: () => {
-    try {
-      return localStorage.getItem("harness");
-    } catch {
-      return null;
-    }
-  },
-  setHarness: (id: string) => {
-    try {
-      localStorage.setItem("harness", id);
-    } catch {}
-  },
-};
-
-/** The agent to offer first: the last one used, else the first installed. */
-export function preferredHarness(harnesses: Harness[]) {
-  const last = store.harness();
-  return harnesses.find((h) => h.id === last) ?? harnesses[0] ?? null;
-}
-
 export function NewScriptDialog({
   api,
   state,
@@ -116,10 +95,10 @@ export function NewScriptDialog({
 }) {
   const [name, setName] = useState("");
   const [what, setWhat] = useState("");
-  const [harness, setHarness] = useState(preferredHarness(state.harnesses)?.id ?? "");
+  const [pick, setPick] = useState(savedPick(state.harnesses));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const agent = state.harnesses.find((h) => h.id === harness);
+  const agent = pick && state.harnesses.find((h) => h.id === pick.harness);
   // The file name follows the name unless the user typed one under "More options".
   const fileName = name.trim();
 
@@ -127,9 +106,9 @@ export function NewScriptDialog({
     setBusy(true);
     setErr(null);
     try {
-      if (agent) store.setHarness(agent.id);
+      if (pick) rememberPick(pick);
       // A package of its own, named after it.
-      const { id, run } = await api.newScript(fileName, what, agent?.id);
+      const { id, run } = await api.newScript(fileName, what, pick);
       onCreated(id, !!run);
     } catch (e: any) {
       setErr(e.message);
@@ -163,7 +142,7 @@ export function NewScriptDialog({
             <div className="hint">{agent.short} writes it for you, right here. It takes a minute or two, and you can watch it work.</div>
           ) : (
             state.harnesses.length === 0 && (
-              <div className="hint">This makes an empty script. Install Claude Code, Codex, Gemini CLI or OpenCode to have one written for you.</div>
+              <div className="hint">This makes an empty script. Install an AI coding agent such as Claude Code, Codex or Grok Build to have one written for you.</div>
             )
           )}
         </div>
@@ -171,17 +150,7 @@ export function NewScriptDialog({
           <summary>More options</summary>
           <div className="form">
             {state.harnesses.length > 0 && (
-              <div className="field">
-                <label htmlFor="ns-agent">Written by</label>
-                <select id="ns-agent" value={harness} onChange={(e) => setHarness(e.target.value)}>
-                  {state.harnesses.map((h) => (
-                    <option key={h.id} value={h.id}>
-                      {h.name}
-                    </option>
-                  ))}
-                  <option value="">Nobody (I'll write it myself)</option>
-                </select>
-              </div>
+              <AgentFields api={api} harnesses={state.harnesses} pick={pick} onChange={setPick} none="Nobody (I'll write it myself)" idPrefix="ns" />
             )}
           </div>
         </details>
@@ -206,63 +175,6 @@ export function NewScriptDialog({
   );
 }
 
-export function EditWithDialog({
-  title,
-  harnesses,
-  initial = "",
-  onClose,
-  onSubmit,
-}: {
-  title: string;
-  harnesses: Harness[];
-  initial?: string;
-  onClose: () => void;
-  onSubmit: (harness: Harness, what: string) => void;
-}) {
-  const [what, setWhat] = useState(initial);
-  const [harness, setHarness] = useState(preferredHarness(harnesses)?.id ?? "");
-  const agent = harnesses.find((h) => h.id === harness) ?? harnesses[0]!;
-  return (
-    <Dialog title={title} onClose={onClose}>
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          store.setHarness(agent.id);
-          onSubmit(agent, what);
-        }}
-      >
-        <div className="field">
-          <label htmlFor="ew-what">What should change?</label>
-          <textarea id="ew-what" rows={initial ? 7 : 4} value={what} onChange={(e) => setWhat(e.target.value)} autoFocus />
-        </div>
-        {harnesses.length > 1 && (
-          <div className="field">
-            <label htmlFor="ew-agent">Done by</label>
-            <select id="ew-agent" value={agent.id} onChange={(e) => setHarness(e.target.value)}>
-              {harnesses.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <div className="hint">{agent.short} makes the change right here; you can watch it work.</div>
-        <div className="row wrap end dialog-actions">
-          <button type="button" className="ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button className="primary" type="submit" disabled={!what.trim()}>
-            Start
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  );
-}
-
-/** "Delete Week number?" before a script goes to the trash. */
 export function ConfirmDeleteDialog({ name, onClose, onDelete }: { name: string; onClose: () => void; onDelete: () => void }) {
   return (
     <Dialog title={`Delete ${name}?`} onClose={onClose}>

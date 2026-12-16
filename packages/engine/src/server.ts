@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import type { Engine } from "./engine";
 import { handleMcp } from "./mcp";
+import { parsePick } from "./agents";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -121,10 +122,12 @@ export function serve(engine: Engine) {
             engine.runs.answer(body.run, body.id, body.value);
             return json(req, { ok: true });
           case "/api/chat":
-            if (req.method === "POST") return json(req, engine.chat(body.harness, String(body.message ?? ""), body.conversation || undefined));
+            if (req.method === "POST") return json(req, engine.chat(parsePick(body.harness), String(body.message ?? ""), body.conversation || undefined));
             return json(req, engine.chats());
+          case "/api/agent-models":
+            return json(req, await engine.agentModels(q("harness") ?? ""));
           case "/api/update-scripts":
-            return json(req, engine.updateScripts(body.harness));
+            return json(req, engine.updateScripts(parsePick(body.harness)));
           case "/api/page/state":
             return json(req, { state: engine.runs.pageState.get(q("script") ?? "") });
           case "/api/page/action":
@@ -148,7 +151,7 @@ export function serve(engine: Engine) {
             await engine.scanning;
             return json(req, engine.state());
           case "/api/script":
-            return json(req, await engine.newScript(body.name, body.description ?? "", body.harness));
+            return json(req, await engine.newScript(body.name, body.description ?? "", body.harness ? parsePick(body.harness) : undefined));
           case "/api/script/files":
             return json(req, engine.packageFiles(q("id") ?? ""));
           case "/api/script/file":
@@ -159,7 +162,7 @@ export function serve(engine: Engine) {
           case "/api/script/restore":
             return json(req, { id: await engine.restoreScript(body.trash) });
           case "/api/edit-with":
-            return json(req, { run: engine.editWith(body.script, body.harness, body.instructions ?? "") });
+            return json(req, { run: engine.editWith(body.script, parsePick(body.harness), body.instructions ?? "") });
           case "/api/open":
             return json(req, engine.open(body.script));
           case "/api/script/path":
