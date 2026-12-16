@@ -28,7 +28,12 @@ export function startValues(script: { id: string; params: Record<string, ParamSp
   const fromRun = !!lastRun && Object.keys(lastRun.params).length > 0 && lastRun.startedAt > typedAt;
   // A run's history keeps secrets as dots: those come from what was typed here instead.
   const runValues = fromRun ? Object.fromEntries(Object.entries(lastRun!.params).filter(([k]) => !script.params[k]?.secret)) : {};
-  return { values: { ...defaults(script.params), ...(typed ?? {}), ...(fromRun ? runValues : {}) }, fromRun };
+  return { values: onlyFields(script.params, { ...defaults(script.params), ...(typed ?? {}), ...(fromRun ? runValues : {}) }), fromRun };
+}
+
+/** Just the values for the fields the form has now: a field the script dropped doesn't linger. */
+export function onlyFields(params: Record<string, ParamSpec>, values: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(values).filter(([k]) => k in params));
 }
 
 /** Keys of required params that are empty. */

@@ -362,7 +362,9 @@ export class Engine {
     const script = this.script(scriptId);
     if (script.error) throw new Error(`Can't run ${script.id}: ${script.error}`);
     const project = this.projects.find((p) => p.id === script.project)!;
-    return this.runs.start(script, project, params, source);
+    // Only the fields the script has now: a value saved for a field it dropped isn't passed on.
+    const known = Object.fromEntries(Object.entries(params).filter(([k]) => k in (script.params ?? {})));
+    return this.runs.start(script, project, known, source);
   }
 
   private async runScheduled(s: ScheduleRow): Promise<string | null> {

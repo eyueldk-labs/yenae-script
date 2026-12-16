@@ -520,7 +520,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Closing the window keeps the app (and schedules) running in the tray.
+            // Closing the main window keeps the app (and schedules) running in the tray.
+            // A script's page window really closes, so "Open its page" makes a new one.
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();

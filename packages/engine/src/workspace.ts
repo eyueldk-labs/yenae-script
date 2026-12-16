@@ -271,16 +271,13 @@ export function createPackage(workspace: string, name: string, description: stri
 }
 
 export function scriptTemplate(name: string, description: string) {
-  return `import { defineScript, text, show } from "@yenae/script";
+  return `import { defineScript, show } from "@yenae/script";
 
 export default defineScript({
   name: ${JSON.stringify(name)},
   description: ${JSON.stringify(description)},
-  params: {
-    message: text().default("Hello"),
-  },
-  async run({ message }) {
-    show.text(message);
+  async run() {
+    show.text("Hello");
   },
 });
 `;
