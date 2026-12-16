@@ -12,6 +12,7 @@ import { openInEditor } from "./launch";
 import { AGENTS, agentCommand, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery, toPosix } from "./paths";
+import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
 import type { RunSource, RunSummary } from "./db";
 
 export interface Settings {
@@ -419,16 +420,25 @@ export class Engine {
     return { busy: false };
   }
 
-  /** A script's code, for the app's editor. */
-  readSource(scriptId: string) {
-    this.script(scriptId);
-    return readFileSync(this.script(scriptId).file, "utf8");
+  private projectOf(scriptId: string) {
+    const script = this.script(scriptId);
+    return { script, project: this.projects.find((p) => p.id === script.project)! };
   }
 
-  /** Saves a script's code and says whether it still loads (the error if not). */
-  async writeSource(scriptId: string, text: string) {
-    this.script(scriptId);
-    writeFileSync(this.script(scriptId).file, text);
+  /** The files of a script's package, for the app's editor; `main` is where defineScript is. */
+  packageFiles(scriptId: string) {
+    const { script, project } = this.projectOf(scriptId);
+    return { package: project.name, main: toPosix(relative(project.dir, script.file)), files: listPackageFiles(project.dir) };
+  }
+
+  /** One file of a script's package (`path` is package-relative). */
+  readFile(scriptId: string, path: string) {
+    return readPackageFile(this.projectOf(scriptId).project.dir, path);
+  }
+
+  /** Saves a file of a script's package and says whether the script still loads (the error if not). */
+  async writeFile(scriptId: string, path: string, text: string) {
+    writePackageFile(this.projectOf(scriptId).project.dir, path, text);
     await this.rescan();
     this.restartAlwaysOn(scriptId);
     return { error: this.scripts.find((x) => x.id === scriptId)?.error ?? null };
@@ -622,7 +632,8 @@ ${isNew ? "It holds a placeholder: replace it with the real script (keep the pac
 
 Keep it minimal: do exactly what was asked, plus only what the task clearly can't do without. No extra features, options or settings that weren't asked for.
 People want to run it right away, without setting anything up. Only add a form field for something that truly differs from run to run (like which folder), and give every field a sensible default so Run works straight away. Pick good values yourself instead of asking for them.
-${isNew ? "" : "Don't add new form fields or features unless the change asks for them.\n"}Give it a clear name, a one-line description in plain words, an icon, and plain labels on its fields (with units, like "Older than (days)").
+${isNew ? "" : "Don't add new form fields or features unless the change asks for them.\n"}Make it work on both Windows and Linux when feasible (see AGENTS.md): Bun/Node APIs and path.join, not shell commands or hardcoded paths.
+Give it a clear name, a one-line description in plain words, an icon, and plain labels on its fields (with units, like "Older than (days)").
 When it's written, if you have the yenae-script MCP tools (run_script, get_run), use them to run it once and check it works; fix it if not. If it needs an npm package, add it with \`bun add <pkg>\` in the package folder.
 You are running in the background and nobody can approve requests, so use only the tools you already have: reading and editing files, bun, and the yenae-script tools.
 Don't ask the person questions: make sensible choices yourself and mention them at the end. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}"); it waits for their answer.

@@ -3,7 +3,8 @@ import { flushSync } from "react-dom";
 import { Plus, Search, Settings, Sparkles, X } from "lucide-react";
 import { Api, EngineError, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
 import { defaults, missing } from "./Form";
-import { ConfirmDeleteDialog, EditScriptDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
+import { ConfirmDeleteDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
+import { EditScriptDialog } from "./EditScript";
 import { Home, attentionOf, packagesOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
 import { isLive } from "./fmt";
@@ -24,7 +25,7 @@ export function App() {
   const [opening, setOpening] = useState<Opening>({ key: 0 });
   const [wide, setWide] = useState(false);
   const [dialog, setDialog] = useState<null | "new" | "settings">(null);
-  const [editing, setEditing] = useState<{ id: string; tab?: "ask" | "code"; text?: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; text?: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   // After deleting: "Deleted X · Undo", until dismissed or replaced.
   const [undo, setUndo] = useState<{ trash: string; name: string } | null>(null);
@@ -561,7 +562,7 @@ export function App() {
           wide={wide}
           onWide={() => setWide((w) => !w)}
           onClose={close}
-          onEdit={(tab, text) => setEditing({ id: script.id, tab, text })}
+          onEdit={(text) => setEditing({ id: script.id, text })}
           onDelete={() => setDeleting(script.id)}
         />
       )}
@@ -608,7 +609,6 @@ export function App() {
           api={api}
           script={{ id: editing.id, name: state.scripts.find((s) => s.id === editing.id)?.name ?? "script" }}
           harnesses={state.harnesses}
-          tab={editing.tab}
           initial={editing.text}
           onClose={() => setEditing(null)}
           onStarted={() => {

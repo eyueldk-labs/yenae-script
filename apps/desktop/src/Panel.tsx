@@ -45,8 +45,8 @@ export function Panel({
   wide: boolean;
   onWide: () => void;
   onClose: () => void;
-  /** Opens the Edit window: "ask" with a change already described, or "code". */
-  onEdit: (tab?: "ask" | "code", text?: string) => void;
+  /** Opens the Edit window, with a change already described if `text` is given. */
+  onEdit: (text?: string) => void;
   onDelete: () => void;
 }) {
   const schedule = state.schedules.find((s) => s.script === script.id) ?? null;
@@ -209,7 +209,7 @@ export function Panel({
       .split("\n")
       .slice(-12)
       .join("\n");
-    onEdit("ask", `This run failed${r.exitCode ? ` with exit code ${r.exitCode}` : ""}.\n${err || r.error || ""}\n\nFind the cause and fix it.`);
+    onEdit(`This run failed${r.exitCode ? ` with exit code ${r.exitCode}` : ""}.\n${err || r.error || ""}\n\nFind the cause and fix it.`);
   };
 
   const menuItems: MenuEntry[] = [
@@ -469,7 +469,7 @@ export function Panel({
                 </details>
                 {agent && (
                   <div className="row wrap after-run">
-                    <button onClick={() => onEdit("ask", `This script doesn't load:\n${script.error}\n\nFind the cause and fix it.`)}>
+                    <button onClick={() => onEdit(`This script doesn't load:\n${script.error}\n\nFind the cause and fix it.`)}>
                       Ask {short(agent.name)} to fix it
                     </button>
                     <span className="muted small">Opens a window where it works on the fix.</span>

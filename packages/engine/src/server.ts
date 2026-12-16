@@ -149,9 +149,11 @@ export function serve(engine: Engine) {
             return json(req, engine.state());
           case "/api/script":
             return json(req, await engine.newScript(body.name, body.description ?? "", body.harness));
-          case "/api/script/source":
-            if (req.method === "POST") return json(req, await engine.writeSource(body.script, String(body.text ?? "")));
-            return json(req, { text: engine.readSource(q("id") ?? "") });
+          case "/api/script/files":
+            return json(req, engine.packageFiles(q("id") ?? ""));
+          case "/api/script/file":
+            if (req.method === "POST") return json(req, await engine.writeFile(body.script, String(body.path ?? ""), String(body.text ?? "")));
+            return json(req, engine.readFile(q("id") ?? "", q("path") ?? ""));
           case "/api/script/delete":
             return json(req, { trash: await engine.deleteScript(body.script) });
           case "/api/script/restore":
