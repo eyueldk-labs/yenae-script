@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
-import type { ScriptMeta } from "@yenae/script";
+import { OLD_API, type ScriptMeta } from "@yenae/script";
 import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
-import { addPackage, ensureInstalled, ensurePageDeps, missingPackage } from "./install";
+import { addPackage, ensureInstalled, missingPackage } from "./install";
 
 /**
  * A package: a folder with a package.json, like any Node project. Its entry file (package.json
@@ -33,13 +33,14 @@ export interface ScriptInfo {
   description?: string;
   params: ScriptMeta["params"];
   schedule?: ScriptMeta["schedule"];
-  page?: unknown;
   /** Always false now (every script is a defineScript); kept for the window. */
   plain: boolean;
   /** Icon name from defineScript, shown on the script's tile. */
   icon?: string;
-  /** The file calls ask.* itself, so a run can stop and wait for an answer. */
+  /** The file calls ask itself, so a run can stop and wait for an answer. */
   asks: boolean;
+  /** It uses the SDK's old API (field builders, ask.text, show.table, page, actions): the AI can update it. */
+  oldApi?: boolean;
   error?: string;
 }
 
@@ -197,13 +198,6 @@ export function packageStamp(dir: string) {
   return `${latest}:${count}`;
 }
 
-function hasTsx(dir: string): boolean {
-  try {
-    return readdirSync(dir, { withFileTypes: true }).some((e) => (e.isFile() ? /\.[jt]sx$/.test(e.name) : e.isDirectory() && !SKIP_DIRS.has(e.name) && hasTsx(join(dir, e.name))));
-  } catch {
-    return false;
-  }
-}
 
 /** A tiny concurrency limiter, so a big workspace doesn't spawn 100 processes at once. */
 function limiter(n: number) {
@@ -222,7 +216,14 @@ function limiter(n: number) {
 }
 const limit = limiter(4);
 
-const ASKS = /\bask\s*\.\s*(?:text|select|confirm|file|folder)\s*\(/;
+const ASKS = /\bask\s*[.(]/;
+
+/** Signs of the SDK's old API in a script's source: ask.x / show.x calls, or field builders imported from it. */
+export const OLD_API_SOURCE =
+  /\b(?:ask|show)\.(?:text|select|confirm|file|folder|markdown|table)\s*\(|import\s*\{[^}]*\b(?:text|secret|number|boolean|select|file|folder)\b[^}]*\}\s*from\s*["']@yenae\/script["']/;
+
+/** Part of every cached description's key, so scripts are described again when the SDK's API changes. */
+const SDK_API = "sdk2";
 
 export async function scanWorkspace(workspace: string, store: Store): Promise<{ projects: Project[]; scripts: ScriptInfo[] }> {
   const projects = findProjects(workspace);
@@ -236,13 +237,11 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
           // Install before describing, so imports resolve.
           let installError: string | undefined;
           try {
-            // JSX (a page) needs React before the file can even be read.
-            if (hasTsx(join(project.dir, "src"))) await ensurePageDeps(project.dir);
             await ensureInstalled(project.dir);
           } catch (e: any) {
             installError = `Install failed: ${e.message}`;
           }
-          const stamp = packageStamp(project.dir);
+          const stamp = `${packageStamp(project.dir)}:${SDK_API}`;
           let described: Described;
           const cached = store.cachedMeta(entry, stamp);
           if (cached && Array.isArray(cached.meta)) described = cached.meta as Described;
@@ -262,6 +261,7 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
                 params: {},
                 plain: false,
                 asks: false,
+                oldApi: String(e.message).includes(OLD_API),
                 error: installError ?? e.message,
               });
               return;
@@ -284,9 +284,9 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
               icon: typeof meta.icon === "string" ? meta.icon : undefined,
               params: meta.params ?? {},
               schedule: meta.schedule,
-              page: (meta as any).page,
               plain: false,
               asks: ASKS.test(source),
+              oldApi: OLD_API_SOURCE.test(source) || undefined,
             });
           }
         }),

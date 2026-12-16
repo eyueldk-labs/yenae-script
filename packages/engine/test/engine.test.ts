@@ -18,13 +18,13 @@ beforeAll(async () => {
     {
       exportAs: "ask",
       file: "ask.ts",
-      body: `import { defineScript, number, ask, show } from "@yenae/script";
+      body: `import { defineScript, ask, show } from "@yenae/script";
 export default defineScript({
-  name: "Ask", icon: "message", params: { n: number().default(2) },
+  name: "Ask", icon: "message", params: { n: { type: "number", default: 2 } },
   async run({ n }) {
     console.log("n is", n);
-    const ok = await ask.confirm("Go?");
-    show.text(ok ? "went" : "stayed");
+    const ok = await ask({ type: "boolean", label: "Go?" });
+    show(ok ? "went" : "stayed");
     return [{ n }];
   },
 });`,
@@ -212,7 +212,7 @@ test("startup scripts run once after the computer starts, not after an app resta
 
 test("a secret value reaches the script but is never kept in its history", async () => {
   writePackage(join(dir, "ws"), "k", [
-    { exportAs: "default", file: "key.ts", body: `import { defineScript, secret } from "@yenae/script";\nexport default defineScript({ name: "Key", params: { key: secret() }, run({ key }) { return "got " + key.length; } });` },
+    { exportAs: "default", file: "key.ts", body: `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "Key", params: { key: { type: "secret" } }, run({ key }) { return "got " + key.length; } });` },
   ]);
   await engine.rescan();
   const run = engine.run("k", { key: "hunter22" }, "manual");
@@ -327,36 +327,96 @@ test.skipIf(process.platform === "win32")("the app chat runs the agent in the sc
   }
 }, 30_000);
 
-test("a script's page is built with React and Tailwind, and its actions can be called", async () => {
+test("a script opens a window: its view is built, state and api calls flow, and closing it ends the run", async () => {
   const ws = engine.settings.workspace;
-  writePackage(ws, "pg", [
+  writePackage(ws, "win", [
     {
       exportAs: "default",
-      file: "pg.tsx",
-      body: `import { defineScript } from "@yenae/script";
-import { readFileSync } from "node:fs";
+      file: "win.ts",
+      body: `import { defineScript, window } from "@yenae/script";
 export default defineScript({
-  name: "Paged",
-  page: { width: 300, render: ({ state }) => <div className="p-4 text-xl">{String(state ?? "nothing yet")}</div> },
-  actions: { hello: (data) => "hi " + data },
-  run(_p, { page }) { page.update(readFileSync ? "updated" : "x"); },
+  name: "Win", icon: "timer",
+  async run() {
+    let count = 0;
+    const win = await window({ view: "./counter.tsx", size: [200, 100], onTop: true, state: { count }, api: { add: (n: number) => { count += n; win.set({ state: { count } }); return count; } } });
+    win.on("ping", (d) => console.log("ping", d));
+    await win.closed;
+    console.log("closed at", count);
+  },
 });`,
     },
   ]);
+  writeFileSync(
+    join(ws, "win/src/scripts/counter.tsx"),
+    `import { useScript, Button } from "@yenae/script/view";\nexport default function C() { const { state, api } = useScript<{ count: number }>(); return <Button className="text-xl" onClick={() => api.add(1)}>{state.count}</Button>; }\n`,
+  );
   await engine.rescan();
-  expect(engine.script("pg").page).toEqual({ width: 300 });
-  const dir = await engine.buildPage("pg");
-  const fs = require("node:fs");
-  expect(fs.existsSync(join(dir, "index.html"))).toBe(true);
-  expect(fs.readFileSync(join(dir, "_entry.css"), "utf8")).toContain("text-xl");
-  expect(JSON.parse(fs.readFileSync(join(ws, "pg/package.json"), "utf8")).dependencies.react).toBeDefined();
-  // Not running: the action runs on its own.
-  expect(await engine.pageAction("pg", "hello", "there")).toBe("hi there");
-  // Running: run's page.update reaches the page's state.
-  const run = engine.run("pg", {}, "manual");
-  await engine.runs.whenDone(run.id);
-  expect(engine.runs.pageState.get("pg")).toBe("updated");
-}, 180_000);
+  // A stand-in for the app's shell: records what the engine asks of it and answers.
+  const sent: any[] = [];
+  engine.ui.attach((msg) => {
+    sent.push(msg);
+    if ("req" in msg) queueMicrotask(() => engine.ui.fromShell({ t: "reply", req: msg.req }));
+  });
+  try {
+    const run = engine.run("win", {}, "manual");
+    const until = async (ok: () => boolean, ms = 30_000) => {
+      const end = Date.now() + ms;
+      while (!ok() && Date.now() < end) await Bun.sleep(50);
+      return ok();
+    };
+    expect(await until(() => sent.some((m) => m.op === "window.open"))).toBe(true);
+    const open = sent.find((m) => m.op === "window.open");
+    expect(open.options).toMatchObject({ title: "Win", size: [200, 100], onTop: true });
+    expect(open.init.state).toEqual({ count: 0 });
+    const fs = require("node:fs");
+    expect(fs.readFileSync(join(open.dir, open.entry), "utf8")).toContain("importmap");
+    expect(fs.readFileSync(join(open.dir, "_theme.css"), "utf8")).toContain("text-xl");
+    // The view calls the script's api: the reply and the new state come back.
+    engine.ui.fromShell({ t: "view", label: open.label, msg: { kind: "call", id: 1, name: "add", data: 2 } });
+    expect(await until(() => sent.some((m) => m.op === "window.send" && m.msg.kind === "reply"))).toBe(true);
+    expect(sent.find((m) => m.op === "window.send" && m.msg.kind === "reply").msg).toMatchObject({ call: 1, value: 2 });
+    expect(sent.some((m) => m.op === "window.send" && m.msg.kind === "state" && m.msg.state.count === 2)).toBe(true);
+    engine.ui.fromShell({ t: "view", label: open.label, msg: { kind: "emit", name: "ping", data: "pong" } });
+    await Bun.sleep(200);
+    // The person closes the window: the run ends.
+    engine.ui.fromShell({ t: "closed", label: open.label });
+    const done = await engine.runs.whenDone(run.id);
+    expect(done.status).toBe("ok");
+    const out = engine.store.getRun(run.id)!.events.filter((e) => e.t === "out").map((e: any) => e.text).join("");
+    expect(out).toContain("ping pong");
+    expect(out).toContain("closed at 2");
+    expect(engine.ui.labels(run.id)).toEqual([]);
+  } finally {
+    engine.ui.attach(undefined as any);
+  }
+}, 120_000);
+
+test("without the app, opening a window fails with a plain message", async () => {
+  const run = engine.run("win", {}, "manual");
+  const done = await engine.runs.whenDone(run.id);
+  expect(done.status).toBe("failed");
+  expect(JSON.stringify(engine.store.getRun(run.id)!.events)).toContain("need the Yenae Script app");
+}, 30_000);
+
+test("scripts on the old API are marked, and say how to update them", async () => {
+  const ws = engine.settings.workspace;
+  writePackage(ws, "old", [
+    { exportAs: "builders", file: "builders.ts", body: `import { defineScript, text } from "@yenae/script";\nexport default defineScript({ name: "B", params: { a: text() }, run() {} });` },
+  ]);
+  writePackage(ws, "old2", [
+    { exportAs: "default", file: "calls.ts", body: `import { defineScript, ask } from "@yenae/script";\nexport default defineScript({ name: "C", async run() { await ask.text("Name?"); } });` },
+  ]);
+  await engine.rescan();
+  const old = engine.script("old");
+  expect(old.error).toContain("old Yenae Script API");
+  expect(old.error).toContain("AGENTS.md");
+  expect(engine.script("old2").oldApi).toBe(true);
+  expect(engine.state().oldApi).toEqual(expect.arrayContaining(["old", "old2"]));
+  expect(engine.script("p#ask").oldApi).toBeUndefined();
+  rmSync(join(ws, "old"), { recursive: true, force: true });
+  rmSync(join(ws, "old2"), { recursive: true, force: true });
+  await engine.rescan();
+}, 60_000);
 
 test("an always-on script starts, starts again when it ends, and Stop turns it off", async () => {
   const ws = engine.settings.workspace;

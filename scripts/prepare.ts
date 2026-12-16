@@ -1,17 +1,18 @@
 /**
  * Prepares what the desktop app bundles:
  *   - the engine and runner, built to apps/desktop/src-tauri/resources/engine/
- *   - the SDK source the engine copies into each workspace
+ *   - the SDK source the engine copies into each workspace, and script windows' runtime and icons
  *   - a pinned Bun binary, as the Tauri sidecar binaries/bun-<target triple>
  *
  *   bun scripts/prepare.ts [--target <rust triple>] [--engine-only]
  */
-import { mkdirSync, existsSync, copyFileSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdirSync, existsSync, copyFileSync, cpSync, writeFileSync, chmodSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 
 import { BUN_VERSION } from "./bun-version";
 import { shellId } from "./shell-id";
+import { buildRuntime } from "../packages/engine/src/views";
 export { BUN_VERSION };
 
 const root = join(import.meta.dir, "..");
@@ -21,7 +22,7 @@ const out = join(tauri, "resources/engine");
 // 1. Engine + runner
 rmSync(out, { recursive: true, force: true });
 const build = await Bun.build({
-  entrypoints: [join(root, "packages/engine/src/main.ts"), join(root, "packages/engine/src/runner.ts"), join(root, "packages/engine/src/pagebuild.ts")],
+  entrypoints: [join(root, "packages/engine/src/main.ts"), join(root, "packages/engine/src/runner.ts")],
   outdir: out,
   target: "bun",
 });
@@ -30,7 +31,11 @@ if (!build.success) {
   process.exit(1);
 }
 mkdirSync(join(out, "sdk"), { recursive: true });
-copyFileSync(join(root, "packages/sdk/src/index.ts"), join(out, "sdk/index.ts"));
+for (const f of ["index.ts", "view.tsx", "theme.css"]) copyFileSync(join(root, "packages/sdk/src", f), join(out, "sdk", f));
+// Script windows' shared runtime (React, the view helpers, the theme), built once here.
+await buildRuntime(join(out, "view-runtime"), join(root, "packages/sdk/src"));
+// Tray icons for the names in ICONS.
+cpSync(join(root, "packages/engine/assets/icons"), join(out, "icons"), { recursive: true });
 console.log("engine built");
 
 // The shell's fingerprint, baked into the app so it knows which small updates fit it.

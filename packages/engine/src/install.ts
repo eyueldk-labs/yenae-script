@@ -62,49 +62,6 @@ function stamp(projectDir: string, pkg: any): string {
 }
 
 /**
- * What a package needs for script pages (React, Tailwind, and shadcn's helpers), added the
- * first time one of its scripts has a page, plus shadcn's components.json and cn() helper so
- * \`bunx shadcn add button\` works in it.
- */
-export async function ensurePageDeps(dir: string, log?: (line: string) => void) {
-  const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
-  const has = (n: string) => !!(pkg.dependencies?.[n] ?? pkg.devDependencies?.[n]);
-  const add = async (names: string[], dev: boolean) => {
-    const missing = names.filter((n) => !has(n));
-    if (!missing.length) return;
-    log?.(`Adding ${missing.join(", ")}…`);
-    const proc = Bun.spawn([BUN, "add", ...(dev ? ["-d"] : []), ...missing], { cwd: dir, env: { ...process.env }, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-    if ((await proc.exited) !== 0) throw new Error((err || out).trim().split("\n").slice(-5).join("\n"));
-  };
-  await add(["react", "react-dom", "clsx", "tailwind-merge"], false);
-  await add(["tailwindcss", "bun-plugin-tailwind", "@types/react", "@types/react-dom"], true);
-  const utils = join(dir, "src", "lib", "utils.ts");
-  if (!existsSync(utils)) {
-    mkdirSync(join(dir, "src", "lib"), { recursive: true });
-    writeFileSync(utils, `import { clsx, type ClassValue } from "clsx";\nimport { twMerge } from "tailwind-merge";\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs));\n}\n`);
-  }
-  const components = join(dir, "components.json");
-  if (!existsSync(components))
-    writeFileSync(
-      components,
-      JSON.stringify(
-        {
-          $schema: "https://ui.shadcn.com/schema.json",
-          style: "new-york",
-          rsc: false,
-          tsx: true,
-          tailwind: { config: "", css: "src/page.css", baseColor: "neutral", cssVariables: true, prefix: "" },
-          aliases: { components: "@/components", utils: "@/lib/utils", ui: "@/components/ui", lib: "@/lib", hooks: "@/hooks" },
-          iconLibrary: "lucide",
-        },
-        null,
-        2,
-      ) + "\n",
-    );
-}
-
-/**
  * The npm package an error says is missing ("Cannot find package 'x'", "Could not resolve: \"x\""),
  * when it's a real package name (not a relative path, an alias like @/…, or a Node module).
  */

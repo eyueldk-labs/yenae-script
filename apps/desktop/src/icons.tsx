@@ -20,6 +20,9 @@ const ICONS: Record<string, LucideIcon> = {
   timer: Timer, trash: Trash2, upload: Upload, user: User, users: Users, wand: WandSparkles, wifi: Wifi, wrench: Wrench, zap: Zap,
 };
 
+/** The drawn icon for an SDK icon name, if there is one. */
+export const iconFor = (name: string): LucideIcon | undefined => ICONS[name];
+
 /**
  * Script colours. Each script keeps its colour (it starts from a hash of its id), and
  * colours are handed out so none repeats until all are used. Red and orange are left
