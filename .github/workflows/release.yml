@@ -30,8 +30,19 @@ concurrency:
 
 jobs:
   # Picks the version, writes the notes and opens a draft release for the builds to fill.
+  # Where the release jobs run: RelayRunner's runner order (auto routing, 2-CPU Linux jobs; Windows legs below excepted).
+  relay-prepare:
+    # RelayRunner's gateway claims this job: give it a token that can do nothing.
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   prepare:
-    runs-on: ubuntu-latest
+    needs: relay-prepare
+    runs-on: ${{ needs.relay-prepare.outputs.runner }}
     permissions:
       contents: write
     outputs:
@@ -104,12 +115,22 @@ jobs:
 
   # Tests run on their own, so a failing test on a new platform still leaves an
   # installer to try; the red job says what broke.
+  relay-test:
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   test:
+    needs: relay-test
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # Windows stays on GitHub's runner: RelayRunner has no Windows provider in this workspace's order yet.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-test.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -119,8 +140,16 @@ jobs:
       - run: bun run typecheck
       - run: bun test
 
+  relay-build:
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   build:
-    needs: prepare
+    needs: [prepare, relay-build]
     strategy:
       fail-fast: false
       matrix:
@@ -130,7 +159,8 @@ jobs:
           # 22.04 keeps the Linux build working on older distributions (glibc).
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-    runs-on: ${{ matrix.os }}
+    # Windows stays on GitHub's runner (see test above); the Linux leg runs through RelayRunner.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-build.outputs.runner }}
     permissions:
       contents: write
     steps:
@@ -171,9 +201,17 @@ jobs:
           includeUpdaterJson: true
 
   # The small update, the update feeds, fixed-name downloads, then publish.
+  relay-publish:
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   publish:
-    needs: [prepare, build]
-    runs-on: ubuntu-latest
+    needs: [prepare, build, relay-publish]
+    runs-on: ${{ needs.relay-publish.outputs.runner }}
     permissions:
       contents: write
     env:
