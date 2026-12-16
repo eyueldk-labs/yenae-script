@@ -11,7 +11,7 @@ import { isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
 import { CHAT, ChatPanel } from "./ChatPanel";
-import { preferredHarness } from "./Dialogs";
+import { savedPick } from "./AgentPicker";
 import { setHueIds } from "./icons";
 import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
 
@@ -441,12 +441,12 @@ export function App() {
           {!query && state.legacy.length + (state.oldApi?.length ?? 0) > 0 && (
             <div className="update-bar note-bar legacy-bar" role="status">
               <span className="grow">{oldScriptsNote(state.legacy.length, state.oldApi?.length ?? 0)}</span>
-              {preferredHarness(state.harnesses) ? (
+              {savedPick(state.harnesses) ? (
                 <button
                   className="primary small-btn"
                   onClick={async () => {
                     try {
-                      const r = await api.updateScripts(preferredHarness(state.harnesses)!.id);
+                      const r = await api.updateScripts(savedPick(state.harnesses)!);
                       setSelected(null);
                       setChat(r.conversation);
                       store.set("chat", r.conversation);

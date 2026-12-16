@@ -1,7 +1,8 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
 import type { Api, Harness } from "./api";
-import { Dialog, preferredHarness, store } from "./Dialogs";
+import { Dialog } from "./Dialogs";
+import { AgentPicker, usePick } from "./AgentPicker";
 import { MOD } from "./fmt";
 import { resolveImport } from "./importPath";
 
@@ -61,8 +62,7 @@ export function EditScriptDialog({
   onSaved?: () => void;
 }) {
   const [what, setWhat] = useState(initial);
-  const [harness, setHarness] = useState(preferredHarness(harnesses)?.id ?? "");
-  const agent = harnesses.find((h) => h.id === harness) ?? harnesses[0];
+  const { pick, harness: agent } = usePick(harnesses);
   const [pkg, setPkg] = useState<{ name: string; files: string[] } | null>(null);
   const [bufs, setBufs] = useState<Record<string, Buffer>>({});
   const [active, setActive] = useState<string | null>(null);
@@ -125,13 +125,12 @@ export function EditScriptDialog({
   };
 
   const ask = async () => {
-    if (!agent || !what.trim() || busy) return;
+    if (!pick || !what.trim() || busy) return;
     // The agent works on the files as saved, so edits made here go in first.
     if (!(await save())) return;
-    store.setHarness(agent.id);
     setBusy(true);
     try {
-      onStarted((await api.editWith(script.id, agent.id, what)).run);
+      onStarted((await api.editWith(script.id, pick, what)).run);
     } catch (e: any) {
       setMsg({ text: e.message, bad: true });
       setBusy(false);
@@ -207,21 +206,13 @@ export function EditScriptDialog({
               }
             }}
           />
-          {harnesses.length > 1 && (
-            <select className="agent-pick" value={agent.id} onChange={(e) => setHarness(e.target.value)} aria-label="Done by" title="Done by">
-              {harnesses.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.short}
-                </option>
-              ))}
-            </select>
-          )}
+          <AgentPicker api={api} harnesses={harnesses} />
           <button className="primary send-btn" type="submit" disabled={!what.trim() || busy} aria-label="Start" title="Start (Enter)">
             <ArrowUp size={17} />
           </button>
         </form>
       ) : (
-        <p className="muted small edit-ask">To have changes made for you, install an AI coding agent such as Claude Code, Codex or Gemini CLI.</p>
+        <p className="muted small edit-ask">To have changes made for you, install an AI coding agent such as Claude Code, Codex or Grok Build.</p>
       )}
 
       <div className="editor-split">

@@ -9,7 +9,7 @@ import { Ui } from "./ui";
 import { runtimeDir } from "./views";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
-import { AGENTS, agentCommand, detectAgents } from "./agents";
+import { AGENTS, type AgentPick, agentCommand, agentModels, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, parseEvery, toPosix } from "./paths";
 import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
@@ -558,10 +558,10 @@ export class Engine {
   }
 
   /** A new script: a new package of its own, holding it (its id is the package's). */
-  async newScript(name: string, description: string, harness?: string) {
+  async newScript(name: string, description: string, pick?: AgentPick) {
     const id = createPackage(this.settings.workspace, name, description);
     await this.rescan();
-    const run = harness ? this.editWith(id, harness, description, true) : null;
+    const run = pick ? this.editWith(id, pick, description, true) : null;
     return { id, run };
   }
 
@@ -570,7 +570,7 @@ export class Engine {
    * app's own tools (run, schedule, write scripts…). A conversation continues: the agent's own
    * session when it can resume one, else a short recap of the earlier messages.
    */
-  chat(harness: string, message: string, conversation?: string, title?: string) {
+  chat(pick: AgentPick, message: string, conversation?: string, title?: string) {
     const text = message.trim();
     if (!text) throw new Error("Say what you'd like done.");
     const prev = conversation
@@ -579,7 +579,8 @@ export class Engine {
           .filter((r) => r.params.conversation === conversation)
           .reverse()
       : [];
-    const session = [...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === prev[prev.length - 1]?.params.agent)?.params.session as string | undefined;
+    // Its own session continues only with the same agent; another gets the recap.
+    const session = [...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === agentShort(pick.harness))?.params.session as string | undefined;
     const runId = crypto.randomUUID();
     const recap = prev.length
       ? `\nEarlier in this conversation (most recent last):\n${prev
@@ -597,7 +598,7 @@ ${session ? "" : recap}
 Their message:
 ${text}
 `;
-    const { agent, argv, stdin } = agentCommand(harness, this.settings.workspace, prompt, session);
+    const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, prompt, session);
     if (prev.some((r) => r.status === "running" || r.status === "waiting")) throw new Error("Wait for the reply before sending the next message.");
     const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId });
     this.runs.whenDone(run.id).then(() => this.rescan());
@@ -619,7 +620,7 @@ ${text}
    * packages, recording old -> new ids in .yenae/moves.json so their history and settings
    * follow, and rewrites scripts that use the SDK's old API.
    */
-  updateScripts(harness: string) {
+  updateScripts(pick: AgentPick) {
     const legacy = findLegacy(this.settings.workspace);
     const old = this.oldApiScripts();
     if (!legacy.length && !old.length) throw new Error("Your scripts are already up to date.");
@@ -637,14 +638,14 @@ ${old.map((s) => `- ${s.id} (${toPosix(relative(this.settings.workspace, s.file)
 
 Keep each script's behaviour the same. A page becomes a window with a view file; actions become the window's api.`);
     parts.push("Finally, check with list_scripts that every script loads, and run any script you changed that needs no answers to check it works.");
-    return this.chat(harness, parts.join("\n\n"), undefined, "Update my scripts");
+    return this.chat(pick, parts.join("\n\n"), undefined, "Update my scripts");
   }
 
   /**
    * Has a coding agent write or change a script, in the background: no terminal window.
    * It shows as a run of the script (live steps, Stop, history). Returns the run id.
    */
-  editWith(scriptId: string, harness: string, instructions: string, isNew = false) {
+  editWith(scriptId: string, pick: AgentPick, instructions: string, isNew = false) {
     const script = this.script(scriptId);
     const ws = this.settings.workspace;
     const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${script.project}/ (written in ${toPosix(relative(ws, script.file))})`;
@@ -670,8 +671,8 @@ The person using this app may not be technical. Finish with one or two plain sen
     // agent remembers what it did and why.
     const last = isNew ? undefined : this.store.listRuns(scriptId, 50).find((r) => r.source === "agent");
     const session =
-      last && typeof last.params.session === "string" && last.params.agent === agentShort(harness) && Date.now() - last.startedAt < 86_400_000 ? last.params.session : undefined;
-    const { agent, argv, stdin } = agentCommand(harness, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
+      last && typeof last.params.session === "string" && last.params.agent === agentShort(pick.harness) && Date.now() - last.startedAt < 86_400_000 ? last.params.session : undefined;
+    const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
     if (this.store.listRuns(scriptId, 20).some((r) => r.source === "agent" && (r.status === "running" || r.status === "waiting"))) throw new Error("Wait until the current change is done.");
     const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, instructions.trim() || "Improve this script.", runId);
     // The agent changed files: pick them up when it's done (an always-on script restarts on them).
@@ -680,6 +681,11 @@ The person using this app may not be technical. Finish with one or two plain sen
       this.restartAlwaysOn(scriptId);
     });
     return run.id;
+  }
+
+  /** The models an agent offers, for the picker. */
+  agentModels(harness: string) {
+    return agentModels(harness);
   }
 
   /** AI apps on this computer that can use Yenae Script, and how to connect each. */

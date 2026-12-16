@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { AGENTS, type ParseState } from "../src/agents";
+import { AGENTS, type ParseState, parsePick } from "../src/agents";
 
 const claude = AGENTS.find((a) => a.id === "claude")!;
 
@@ -30,5 +30,61 @@ test("tools Claude wasn't allowed to use are said in words", () => {
 test("the agents only load the app's own MCP server", () => {
   const ctx = { workspace: "/w", mcpConfig: "/w/.mcp.json" };
   expect(claude.args("t", ctx)).toContain("--strict-mcp-config");
-  expect(AGENTS.find((a) => a.id === "gemini")!.args("t", ctx).join(" ")).toContain("--allowed-mcp-server-names yenae-script");
+});
+
+const agent = (id: string) => AGENTS.find((a) => a.id === id)!;
+const ctx = { workspace: "/w", mcpConfig: "/w/.mcp.json" };
+
+test("Gemini CLI is no longer offered", () => {
+  expect(AGENTS.map((a) => a.id)).not.toContain("gemini");
+});
+
+test("a picked model and effort reach each agent's command line; none leaves its defaults", () => {
+  const pick = { ...ctx, model: "m1", effort: "high" };
+  expect(agent("claude").args("t", pick).join(" ")).toContain("--model m1 --effort high");
+  expect(agent("codex").args("t", pick).join(" ")).toContain('-m m1 -c model_reasoning_effort="high"');
+  expect(agent("grok").args("t", pick).join(" ")).toContain("-m m1 --effort high");
+  expect(agent("opencode").args("t", pick).join(" ")).toContain("-m m1 --variant high");
+  for (const a of AGENTS.filter((a) => a.id !== "t3")) expect(a.args("t", ctx).join(" ")).not.toMatch(/--model|--effort|--variant| -m |reasoning_effort/);
+});
+
+test("T3 Code gets the provider, model and that provider's effort option", () => {
+  const t3 = agent("t3");
+  expect(t3.args("t", { ...ctx, model: "codex/gpt-5.5", effort: "low" }).join(" ")).toContain("--provider codex --model gpt-5.5 --option reasoningEffort=low");
+  expect(t3.args("t", { ...ctx, model: "claudeAgent/opus", effort: "max" }).join(" ")).toContain("--provider claudeAgent --model opus --option effort=max");
+  // It needs a model, so one is always passed; a follow-up goes to the same thread.
+  expect(t3.args("t", ctx)).toContain("--model");
+  expect(t3.args("t", { ...ctx, resume: "mcp:1" }).slice(0, 3)).toEqual(["thread", "send", "mcp:1"]);
+});
+
+test("T3 Code's result: its reply, or its error, and the thread to continue", () => {
+  const t3 = agent("t3");
+  const st: ParseState = {};
+  const ok = t3.parse(JSON.stringify({ threadId: "mcp:1", status: "completed", reply: "Done, it renames the files.", error: null }), st);
+  expect(ok.map((e: any) => e.item?.markdown)).toEqual(["Done, it renames the files."]);
+  expect(st).toMatchObject({ session: "mcp:1", result: { ok: true } });
+  const bad: ParseState = {};
+  t3.parse(JSON.stringify({ threadId: "mcp:2", status: "failed", reply: null, error: "Claude could not authenticate." }), bad);
+  expect(bad.result).toEqual({ ok: false, text: "Claude could not authenticate." });
+  expect(t3.parse("Thread mcp:2 stopped with status failed", {})).toEqual([]);
+});
+
+test("Grok Build's Claude-style stream shows its steps, output and reply", () => {
+  const st: ParseState = {};
+  const lines = [
+    { type: "system", subtype: "init", session_id: "g1", model: "grok-4.6" },
+    { type: "assistant", message: { content: [{ type: "text", text: "Let me look." }, { type: "tool_use", id: "c1", name: "run_terminal_cmd", input: { command: "bun src/index.ts" } }] }, session_id: "g1" },
+    { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "c1", content: "ok", is_error: false }] }, session_id: "g1" },
+    { type: "result", subtype: "success", is_error: false, result: "It works now.", session_id: "g1" },
+  ];
+  const ev = lines.flatMap((l) => agent("grok").parse(JSON.stringify(l), st));
+  expect(ev.map((e: any) => `${e.t}:${e.text ?? e.item?.markdown}`)).toEqual(["show:Let me look.", "sys:Running: bun src/index.ts", "out:ok\n", "show:It works now."]);
+  expect(st).toMatchObject({ session: "g1", result: { ok: true } });
+});
+
+test("a pick is read from a request, and odd values are dropped", () => {
+  expect(parsePick("codex")).toEqual({ harness: "codex", model: undefined, effort: undefined });
+  expect(parsePick({ harness: "grok", model: "grok-4.6", effort: "high" })).toEqual({ harness: "grok", model: "grok-4.6", effort: "high" });
+  expect(parsePick({ harness: "claude", model: "opus; rm -rf /" }).model).toBeUndefined();
+  expect(() => parsePick({})).toThrow();
 });

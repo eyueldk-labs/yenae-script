@@ -15,7 +15,7 @@ export interface AiClient {
 const mask = (s: string, token: string) => (token ? s.split(token).join("••••••••") : s);
 
 /**
- * "Use with your AI apps": AI apps on this computer (Claude, ChatGPT's Codex, Gemini,
+ * "Use with your AI apps": AI apps on this computer (Claude, ChatGPT's Codex, Grok,
  * Cursor, VS Code…) can run your scripts, read their results and write new ones. Apps
  * found here connect with one click; every app also has steps to do it by hand.
  */

@@ -5,7 +5,8 @@ import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
-import { modalOpen, preferredHarness } from "./Dialogs";
+import { modalOpen } from "./Dialogs";
+import { AgentPicker, usePick } from "./AgentPicker";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
 import { Menu, type MenuEntry } from "./Menu";
@@ -190,7 +191,7 @@ export function Panel({
   }, [script.error]);
 
   const params = Object.entries(script.params);
-  const agent = preferredHarness(state.harnesses);
+  const { pick, harness: agent } = usePick(state.harnesses);
   const scheduleOn = !!schedule?.enabled;
   const schedLast = schedule?.last ? (runs[schedule.last.id] ?? schedule.last) : null;
   const errLine = (r: RunSummary | RunDetail) =>
@@ -279,7 +280,7 @@ export function Panel({
                         )}
                         {run.status === "failed" && agent && !inputError(run) && (
                           <>
-                            <button onClick={() => fixFailure(run)}>Ask {short(agent.name)} to fix it</button>
+                            <button onClick={() => fixFailure(run)}>Ask {agent.short} to fix it</button>
                             <span className="muted small">Opens a window where it works on the fix.</span>
                           </>
                         )}
@@ -463,7 +464,7 @@ export function Panel({
                       className="primary"
                       onClick={() => onEdit(`Update this script to the current script API, as described in "Updating old scripts" in AGENTS.md. Keep what it does the same.`)}
                     >
-                      Ask {short(agent.name)} to update it
+                      Ask {agent.short} to update it
                     </button>
                   </div>
                 ) : (
@@ -481,7 +482,7 @@ export function Panel({
                 {agent && (
                   <div className="row wrap after-run">
                     <button onClick={() => onEdit(`This script doesn't load:\n${script.error}\n\nFind the cause and fix it.`)}>
-                      Ask {short(agent.name)} to fix it
+                      Ask {agent.short} to fix it
                     </button>
                     <span className="muted small">Opens a window where it works on the fix.</span>
                   </div>
@@ -675,10 +676,10 @@ export function Panel({
           onSubmit={async (e) => {
             e.preventDefault();
             const what = change.trim();
-            if (!what || asking || liveAgent) return;
+            if (!what || asking || liveAgent || !pick) return;
             setAsking(true);
             try {
-              await api.editWith(script.id, agent.id, what);
+              await api.editWith(script.id, pick, what);
               setChange("");
               setTab("changes");
             } catch (err: any) {
@@ -691,8 +692,8 @@ export function Panel({
           <textarea
             rows={1}
             value={change}
-            aria-label={`Ask ${short(agent.name)} to change this script`}
-            placeholder={liveAgent ? `${short(agent.name)} is working…` : `Ask ${short(agent.name)} to change it…`}
+            aria-label={`Ask ${agent.short} to change this script`}
+            placeholder={liveAgent ? `${agent.short} is working…` : `Ask ${agent.short} to change it…`}
             onChange={(e) => {
               setChange(e.target.value);
               e.target.style.height = "auto";
@@ -705,6 +706,7 @@ export function Panel({
               }
             }}
           />
+          <AgentPicker api={api} harnesses={state.harnesses} up />
           {liveAgent ? (
             <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => api.stop(liveAgent.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
               <Square size={13} fill="currentColor" />
@@ -734,8 +736,6 @@ function groupByDay<T extends { startedAt: number }>(list: T[]): [string, T[]][]
   return out;
 }
 
-/** "Claude Code" -> "Claude", "Gemini CLI" -> "Gemini": the assistant, not the tool. */
-const short = (name: string) => name.replace(/\s+(Code|CLI)$/i, "");
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
