@@ -262,7 +262,7 @@ export class Runs {
             break;
           case "ui":
             if (!this.ui) {
-              proc.send({ t: "uiDone", id: msg.id, error: "Windows, tray icons and hotkeys need the Yenae Script app." });
+              proc.send({ t: "uiDone", id: msg.id, error: "Windows, tray icons, hotkeys and the clipboard need the Yenae Script app." });
               break;
             }
             this.ui.command(run.id, msg.cmd).then(
