@@ -11,7 +11,7 @@ import { isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
 import { CHAT, ChatPanel } from "./ChatPanel";
-import { preferredHarness } from "./Dialogs";
+import { savedPick } from "./AgentPicker";
 import { setHueIds } from "./icons";
 import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
 
@@ -436,12 +436,12 @@ export function App() {
               <span className="grow">
                 {state.legacy.length === 1 ? "1 script is" : `${state.legacy.length} scripts are`} in an older layout the app no longer reads.
               </span>
-              {preferredHarness(state.harnesses) ? (
+              {savedPick(state.harnesses) ? (
                 <button
                   className="primary small-btn"
                   onClick={async () => {
                     try {
-                      const r = await api.updateScripts(preferredHarness(state.harnesses)!.id);
+                      const r = await api.updateScripts(savedPick(state.harnesses)!);
                       setSelected(null);
                       setChat(r.conversation);
                       store.set("chat", r.conversation);

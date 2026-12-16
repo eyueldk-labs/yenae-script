@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronLeft, MessageSquarePlus, Square, X } from "lucide-react";
 import type { Api, RunDetail, RunSummary, State } from "./api";
 import { Thread } from "./Transcript";
-import { preferredHarness } from "./Dialogs";
+import { AgentPicker, usePick } from "./AgentPicker";
 import { isLive } from "./fmt";
 
 /** The chat's runs are recorded under this script id (it's no script). */
@@ -31,7 +31,7 @@ export function ChatPanel({
   onConversation: (id: string | null) => void;
   onClose: () => void;
 }) {
-  const agent = preferredHarness(state.harnesses);
+  const { pick, harness: agent } = usePick(state.harnesses);
   const [history, setHistory] = useState<RunSummary[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -62,11 +62,11 @@ export function ChatPanel({
   const send = async () => {
     const message = text.trim();
     // One message at a time: the next continues the agent's session once this one is done.
-    if (!message || busy || working || !agent) return;
+    if (!message || busy || working || !pick) return;
     setBusy(true);
     setErr(null);
     try {
-      const r = await api.chat(agent.id, message, conversation ?? undefined);
+      const r = await api.chat(pick, message, conversation ?? undefined);
       setText("");
       if (input.current) input.current.style.height = "auto";
       onConversation(r.conversation);
@@ -93,7 +93,7 @@ export function ChatPanel({
             <X size={17} />
           </button>
         </div>
-        <p className="desc">{agent ? `${agent.short} can run, schedule, change and write your scripts.` : "Install Claude Code, Codex, Gemini CLI or OpenCode to use the assistant."}</p>
+        <p className="desc">{agent ? `${agent.short} can run, schedule, change and write your scripts.` : "Install an AI coding agent such as Claude Code, Codex or Grok Build to use the assistant."}</p>
       </header>
 
       <div className="panel-body chat-body">
@@ -128,7 +128,7 @@ export function ChatPanel({
             rows={1}
             value={text}
             aria-label={`Ask ${agent.short}`}
-            placeholder={working ? `${agent.short} is working…` : `Ask ${agent.short} to do something…`}
+            placeholder={working ? `${agent.short} is working…` : `Ask ${agent.short} anything…`}
             onChange={(e) => {
               setText(e.target.value);
               e.target.style.height = "auto";
@@ -141,6 +141,7 @@ export function ChatPanel({
               }
             }}
           />
+          <AgentPicker api={api} harnesses={state.harnesses} up />
           {working ? (
             <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => turns.filter(isLive).forEach((t) => api.stop(t.id).catch(() => {}))}>
               <Square size={13} fill="currentColor" />

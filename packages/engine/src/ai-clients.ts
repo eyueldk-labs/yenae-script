@@ -146,6 +146,28 @@ const desktopEntry = (c: Conn) => ({
 const opencodeConfig = () => join(process.env.XDG_CONFIG_HOME || join(home, ".config"), "opencode", "opencode.json");
 const codexConfig = () => join(process.env.CODEX_HOME ?? join(home, ".codex"), "config.toml");
 const codexToml = (c: Conn) => `[mcp_servers.${NAME}]\nurl = "${c.url}"\nhttp_headers = { "Authorization" = "Bearer ${c.token}" }\n`;
+const grokConfig = () => join(home, ".grok", "config.toml");
+const grokToml = (c: Conn) => `[mcp_servers.${NAME}]\nurl = "${c.url}"\nheaders = { "Authorization" = "Bearer ${c.token}" }\n`;
+
+function hasTomlServer(path: string) {
+  try {
+    return readFileSync(path, "utf8").includes(`[mcp_servers.${NAME}]`);
+  } catch {
+    return false;
+  }
+}
+
+/** Replaces our [mcp_servers.yenae-script] section if it's there (up to the next section), else adds it. */
+function putTomlServer(path: string, section: string) {
+  let t = "";
+  try {
+    t = readFileSync(path, "utf8");
+  } catch {}
+  const re = new RegExp(`\\[mcp_servers\\.${NAME}\\][\\s\\S]*?(?=\\n\\[|$)`);
+  t = re.test(t) ? t.replace(re, section.trimEnd()) : `${t.trimEnd()}${t.trim() ? "\n\n" : ""}${section}`;
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, t.endsWith("\n") ? t : t + "\n");
+}
 
 const DEFS: Def[] = [
   {
@@ -177,36 +199,19 @@ const DEFS: Def[] = [
     id: "codex",
     name: "Codex",
     found: () => !!Bun.which("codex") || existsSync(dirname(codexConfig())),
-    connected: () => {
-      try {
-        return readFileSync(codexConfig(), "utf8").includes(`[mcp_servers.${NAME}]`);
-      } catch {
-        return false;
-      }
-    },
+    connected: () => hasTomlServer(codexConfig()),
     file: codexConfig,
-    connect: (c) => {
-      const p = codexConfig();
-      let t = "";
-      try {
-        t = readFileSync(p, "utf8");
-      } catch {}
-      // Replace our section if it's there (up to the next section), else add it.
-      const re = new RegExp(`\\[mcp_servers\\.${NAME}\\][\\s\\S]*?(?=\\n\\[|$)`);
-      t = re.test(t) ? t.replace(re, codexToml(c).trimEnd()) : `${t.trimEnd()}${t.trim() ? "\n\n" : ""}${codexToml(c)}`;
-      mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, t.endsWith("\n") ? t : t + "\n");
-    },
+    connect: (c) => putTomlServer(codexConfig(), codexToml(c)),
     steps: (c) => [{ text: `Add this to ${codexConfig()}:`, code: codexToml(c) }],
   },
   {
-    id: "gemini",
-    name: "Gemini CLI",
-    found: () => !!Bun.which("gemini"),
-    connected: () => hasEntry(join(home, ".gemini", "settings.json"), "mcpServers"),
-    file: () => join(home, ".gemini", "settings.json"),
-    connect: (c) => mergeJson(join(home, ".gemini", "settings.json"), "mcpServers", { httpUrl: c.url, headers: { Authorization: `Bearer ${c.token}` } }),
-    steps: (c) => [{ text: "In a terminal:", code: `gemini mcp add --scope user --transport http --header "${header(c)}" ${NAME} ${c.url}` }],
+    id: "grok",
+    name: "Grok Build",
+    found: () => !!Bun.which("grok") || existsSync(dirname(grokConfig())),
+    connected: () => hasTomlServer(grokConfig()),
+    file: grokConfig,
+    connect: (c) => putTomlServer(grokConfig(), grokToml(c)),
+    steps: (c) => [{ text: "In a terminal:", code: `grok mcp add --scope user --transport http --header "${header(c)}" ${NAME} ${c.url}` }],
   },
   {
     id: "cursor",

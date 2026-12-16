@@ -10,7 +10,7 @@ The UI is a React app in a Tauri 2 webview (WebView2 on Windows, WebKit on macOS
 
 ## Users
 
-The owner, a developer who uses Windows day to day. They keep a folder of small TypeScript scripts, often written with a local coding agent (Claude Code, Codex, Gemini CLI, OpenCode), and want to run them without opening a terminal or remembering arguments.
+The owner, a developer who uses Windows day to day. They keep a folder of small TypeScript scripts, often written with a local coding agent (Claude Code, Codex, Grok Build, OpenCode, T3 Code), and want to run them without opening a terminal or remembering arguments.
 
 It is built for the owner first. Later it may be shared with other developers, so it should make sense to someone who did not build it, but no feature is added only for them.
 

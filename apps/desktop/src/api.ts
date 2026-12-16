@@ -1,7 +1,13 @@
 /** Client for the engine's local API. */
 
-/** A coding agent installed on this computer ("Claude Code", short "Claude"). */
-export type Harness = { id: string; name: string; short: string };
+/**
+ * A coding agent installed on this computer ("Claude Code", short "Claude"), the effort levels
+ * it takes when its model isn't picked, and whether a model must be picked.
+ */
+export type Harness = { id: string; name: string; short: string; efforts: string[]; needsModel?: boolean };
+/** Who does the work: an agent, and its model and effort (unset: its own defaults). */
+export type AgentPick = { harness: string; model?: string; effort?: string };
+export type AgentModel = { id: string; name: string; efforts: string[] };
 
 export interface ParamSpec {
   kind: "text" | "number" | "boolean" | "select" | "file" | "folder";
@@ -191,16 +197,18 @@ export class Api {
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });
   settings = (workspace: string) => this.req<State>("/api/settings", { workspace });
   /** Sends a message to the app's chat (the agent, with the app's tools); continues `conversation`. */
-  chat = (harness: string, message: string, conversation?: string) =>
+  chat = (harness: AgentPick, message: string, conversation?: string) =>
     this.req<{ run: string; conversation: string }>("/api/chat", { harness, message, conversation });
   /** Has the agent convert scripts in an older layout (in the chat). */
-  updateScripts = (harness: string) => this.req<{ run: string; conversation: string }>("/api/update-scripts", { harness });
+  updateScripts = (harness: AgentPick) => this.req<{ run: string; conversation: string }>("/api/update-scripts", { harness });
   /** Creates a script (in a package of its own); with an agent, it starts writing it (`run` is that agent's run). */
-  newScript = (name: string, description: string, harness?: string) =>
+  newScript = (name: string, description: string, harness?: AgentPick | null) =>
     this.req<{ id: string; run: string | null }>("/api/script", { name, description, harness });
   /** Has an agent change a script, in the background; returns the agent's run. */
-  editWith = (script: string, harness: string, instructions: string) =>
+  editWith = (script: string, harness: AgentPick, instructions: string) =>
     this.req<{ run: string }>("/api/edit-with", { script, harness, instructions });
+  /** The models an agent offers, with their effort levels. */
+  agentModels = (harness: string) => this.req<AgentModel[]>(`/api/agent-models?harness=${encodeURIComponent(harness)}`);
   /** Moves a script to the trash; `trash` restores it. */
   deleteScript = (script: string) => this.req<{ trash: string }>("/api/script/delete", { script });
   restoreScript = (trash: string) => this.req<{ id: string }>("/api/script/restore", { trash });

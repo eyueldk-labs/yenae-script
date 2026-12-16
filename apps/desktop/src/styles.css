@@ -539,7 +539,6 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 .dialog.wide { max-width: 980px; }
 .edit-ask { margin: -4px 0 12px; }
 .ask-bar.edit-ask { margin: -4px 0 12px; padding: 0; border-top: 0; background: none; }
-.ask-bar .agent-pick { width: auto; flex: none; height: 38px; border-radius: 19px; padding-right: 30px; }
 .editor-split { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); height: min(54vh, 540px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .file-tree { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 6px 0; font-size: 13px; }
 .file-tree ul { list-style: none; margin: 0; padding: 0; }
@@ -594,8 +593,19 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 /* "Ask Claude to change it…": always at the bottom of a script's panel. */
 .ask-bar { display: flex; align-items: flex-end; gap: 8px; margin: 0; padding: 10px 14px 14px 18px; border-top: 1px solid var(--line); background: var(--bg); }
 .ask-bar textarea { flex: 1; min-width: 0; resize: none; min-height: 38px; max-height: 120px; padding: 8px 12px; border-radius: 19px; line-height: 1.4; }
+.ask-bar textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ask-bar .send-btn { width: 38px; height: 38px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none; }
 @media (max-width: 760px) { .ask-bar { padding: 10px 16px 14px; } }
+/* Who does the work: a small button beside the ask box, opening agent / model / effort. */
+.agent-picker { position: relative; flex: 0 1 auto; min-width: 0; max-width: 36%; }
+.agent-btn { display: flex; align-items: center; gap: 4px; width: 100%; height: 38px; padding: 0 10px 0 13px; border-radius: 19px; font-size: 13px; color: var(--muted); background: var(--bg); }
+.agent-btn:hover { color: var(--text); }
+.agent-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.agent-btn svg { flex: none; }
+.agent-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 260px; max-width: calc(100vw - 32px); padding: 12px; gap: 10px; background: var(--bg); border: 1px solid var(--control-line); border-radius: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.16), 0 1px 3px rgb(0 0 0 / 0.08); }
+.agent-pop.up { top: auto; bottom: calc(100% + 6px); }
+.agent-pop .field > label { font-size: 12.5px; color: var(--muted); }
+@media (max-width: 480px) { .agent-picker { max-width: 30%; } .agent-btn { padding: 0 6px 0 10px; } }
 
 /* "Run when my computer starts", under the schedule. */
 .startup-check { align-items: flex-start; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); width: 100%; }
