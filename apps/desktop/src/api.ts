@@ -30,8 +30,8 @@ export interface Script {
   project: string;
   /** Which export it is ("default" or a name). */
   export: string;
-  /** Present when the script has a page (its window options). */
-  page?: { title?: string; width?: number; height?: number; onTop?: boolean };
+  /** It uses the SDK's old API: the AI can update it. */
+  oldApi?: boolean;
   name: string;
   description?: string;
   /** Icon name from defineScript (see the SDK's ICONS). */
@@ -70,10 +70,11 @@ export interface RunSummary {
 }
 
 export type AskRequest =
-  | { kind: "text"; message: string; default?: string; secret?: boolean; multiline?: boolean }
-  | { kind: "select"; message: string; options: { value: string; label: string }[] }
+  | { kind: "text"; message: string; default?: string; secret?: boolean; multiline?: boolean; placeholder?: string }
+  | { kind: "number"; message: string; default?: number; min?: number; max?: number }
+  | { kind: "select"; message: string; options: { value: string; label: string }[]; default?: string }
   | { kind: "confirm"; message: string; default?: boolean }
-  | { kind: "file" | "folder"; message: string };
+  | { kind: "file" | "folder"; message: string; default?: string };
 
 export type ShowItem =
   | { kind: "text"; text: string }
@@ -112,6 +113,8 @@ export interface State {
   moved: Record<string, string>;
   /** Scripts in an older layout the app no longer reads ("Update my scripts" converts them). */
   legacy: string[];
+  /** Scripts on the SDK's old API ("Update them" brings them up to date too). */
+  oldApi: string[];
   platform: string;
 }
 

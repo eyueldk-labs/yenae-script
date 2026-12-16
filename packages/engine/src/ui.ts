@@ -1,0 +1,260 @@
+/**
+ * Scripts' windows, tray icons, hotkeys and notifications.
+ *
+ * A script asks for them through the SDK (script process -> engine over Bun IPC); the engine
+ * builds what a window shows and passes the request to the app's shell, which owns the real
+ * windows and icons. The shell is the process that started the engine: it reads lines
+ * `YENAE_UI {json}` from the engine's stdout and writes JSON lines to its stdin. No ports.
+ *
+ * Every item is named by a label the shell uses: `s-<run>-<id>`. When a run ends, the shell
+ * removes everything it opened.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ICONS, type UiCommand, type UiEvent, type WindowSpec } from "@yenae/script";
+import { buildView } from "./views";
+
+/** Engine -> shell. */
+export type ToShell =
+  | { op: "window.open"; req: number; label: string; run: string; dir?: string; entry?: string; files?: Record<string, string>; runtime?: string; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
+  | { op: "window.set"; label: string; options: Partial<WindowSpec> }
+  | { op: "window.send"; label: string; msg: { kind: "state"; state: unknown } | { kind: "emit"; name: string; data: unknown } | { kind: "reply"; call: number; value?: unknown; error?: string } }
+  | { op: "window.focus"; label: string }
+  | { op: "window.close"; label: string }
+  | { op: "tray.open"; req: number; label: string; run: string; icon: string; tooltip?: string; menu?: unknown[] }
+  | { op: "tray.set"; label: string; icon?: string; tooltip?: string; menu?: unknown[] }
+  | { op: "tray.close"; label: string }
+  | { op: "hotkey.open"; req: number; label: string; run: string; keys: string }
+  | { op: "hotkey.close"; label: string }
+  | { op: "notify"; title: string; body?: string }
+  | { op: "cleanup"; run: string };
+
+/** Shell -> engine. */
+export type FromShell =
+  | { t: "reply"; req: number; error?: string }
+  | { t: "closed"; label: string }
+  | { t: "view"; label: string; msg: { kind: "hello" } | { kind: "call"; id: number; name: string; data: unknown } | { kind: "emit"; name: string; data: unknown } }
+  | { t: "tray"; label: string; kind: "click" } | { t: "tray"; label: string; kind: "menu"; item: number }
+  | { t: "hotkey"; label: string };
+
+interface Item {
+  run: string;
+  id: string;
+  kind: "window" | "tray" | "hotkey";
+  state?: unknown;
+}
+
+export interface UiDeps {
+  /** Sends an event to a run's script process. */
+  toRun(run: string, event: UiEvent): void;
+  /** The running script's package folder and tile icon. */
+  script(run: string): { pkgDir: string; name: string; icon?: string } | undefined;
+  /** The runtime folder (React and the view helpers). */
+  runtime(): Promise<string>;
+}
+
+export const NO_SHELL = "Windows, tray icons and hotkeys need the Yenae Script app (this engine runs without it).";
+
+/** The tray icons for ICONS: bundled next to the engine, or the source assets in development. */
+function iconDir() {
+  for (const d of [join(import.meta.dir, "icons"), join(import.meta.dir, "..", "assets", "icons")]) if (existsSync(d)) return d;
+  return join(import.meta.dir, "icons");
+}
+
+export class Ui {
+  private shell?: (msg: ToShell) => void;
+  private items = new Map<string, Item>();
+  private replies = new Map<number, { resolve: () => void; reject: (e: Error) => void }>();
+  private nextReq = 1;
+
+  constructor(private deps: UiDeps) {}
+
+  /** Connects the shell (the app). Without one, windows and tray icons can't open. */
+  attach(send: (msg: ToShell) => void) {
+    this.shell = send;
+  }
+
+  get attached() {
+    return !!this.shell;
+  }
+
+  static label(run: string, id: string) {
+    return `s-${run.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}-${id.replace(/[^a-zA-Z0-9]/g, "")}`;
+  }
+
+  /** A script's request. Resolves with its result; throws a plain error the script sees. */
+  async command(run: string, cmd: UiCommand): Promise<unknown> {
+    const send = this.shell;
+    if (cmd.op === "notify") {
+      if (send) send({ op: "notify", title: String(cmd.title), body: cmd.body === undefined ? undefined : String(cmd.body) });
+      return null;
+    }
+    if (!send) throw new Error(NO_SHELL);
+    const label = Ui.label(run, cmd.id);
+    const item = this.items.get(label);
+    switch (cmd.op) {
+      case "window.open": {
+        const s = this.deps.script(run);
+        if (!s) throw new Error("This run has ended.");
+        const { view, html, url, state, theme, ...options } = cmd.options;
+        const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
+        const base = { label, run, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
+        this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null });
+        try {
+          if (url) {
+            if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
+            await this.request({ op: "window.open", req: 0, ...base, url });
+          } else {
+            const runtime = await this.deps.runtime();
+            const built = await buildView(view ?? html!, s.pkgDir, runtime);
+            await this.request({ op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime });
+          }
+        } catch (e) {
+          this.items.delete(label);
+          throw e;
+        }
+        return null;
+      }
+      case "window.set": {
+        if (!item) return null;
+        const { state, ...options } = cmd.options;
+        if (Object.keys(options).length) send({ op: "window.set", label, options });
+        if (state !== undefined) {
+          item.state = state;
+          send({ op: "window.send", label, msg: { kind: "state", state } });
+        }
+        return null;
+      }
+      case "window.emit":
+        if (item) send({ op: "window.send", label, msg: { kind: "emit", name: cmd.name, data: cmd.data ?? null } });
+        return null;
+      case "window.reply":
+        if (item) send({ op: "window.send", label, msg: { kind: "reply", call: cmd.call, value: cmd.value ?? null, error: cmd.error } });
+        return null;
+      case "window.focus":
+        if (item) send({ op: "window.focus", label });
+        return null;
+      case "window.close":
+        if (item) {
+          this.items.delete(label);
+          send({ op: "window.close", label });
+        }
+        return null;
+      case "tray.open": {
+        const s = this.deps.script(run);
+        if (!s) throw new Error("This run has ended.");
+        const icon = this.icon(cmd.options.icon ?? { name: s.icon && (ICONS as readonly string[]).includes(s.icon) ? s.icon : "zap" });
+        this.items.set(label, { run, id: cmd.id, kind: "tray" });
+        try {
+          await this.request({ op: "tray.open", req: 0, label, run, icon, tooltip: cmd.options.tooltip ?? s.name, menu: cmd.options.menu });
+        } catch (e) {
+          this.items.delete(label);
+          throw e;
+        }
+        return null;
+      }
+      case "tray.set":
+        if (item) send({ op: "tray.set", label, icon: cmd.options.icon && this.icon(cmd.options.icon), tooltip: cmd.options.tooltip, menu: cmd.options.menu });
+        return null;
+      case "tray.close":
+        if (item) {
+          this.items.delete(label);
+          send({ op: "tray.close", label });
+        }
+        return null;
+      case "hotkey.open": {
+        this.items.set(label, { run, id: cmd.id, kind: "hotkey" });
+        try {
+          await this.request({ op: "hotkey.open", req: 0, label, run, keys: String(cmd.keys) });
+        } catch (e) {
+          this.items.delete(label);
+          throw e;
+        }
+        return null;
+      }
+      case "hotkey.close":
+        if (item) {
+          this.items.delete(label);
+          send({ op: "hotkey.close", label });
+        }
+        return null;
+    }
+    throw new Error(`Unknown request "${(cmd as any).op}".`);
+  }
+
+  /** A message from the shell. */
+  fromShell(msg: FromShell) {
+    if (msg.t === "reply") {
+      const r = this.replies.get(msg.req);
+      this.replies.delete(msg.req);
+      if (msg.error) r?.reject(new Error(msg.error));
+      else r?.resolve();
+      return;
+    }
+    const item = this.items.get(msg.label);
+    if (!item) return;
+    const to = (e: UiEvent) => this.deps.toRun(item.run, e);
+    if (msg.t === "closed") {
+      this.items.delete(msg.label);
+      to({ id: item.id, kind: "closed" });
+    } else if (msg.t === "view") {
+      const m = msg.msg;
+      if (m.kind === "hello") this.shell?.({ op: "window.send", label: msg.label, msg: { kind: "state", state: item.state ?? null } });
+      else if (m.kind === "call") to({ id: item.id, kind: "call", call: Number(m.id), name: String(m.name), data: m.data ?? null });
+      else if (m.kind === "emit") to({ id: item.id, kind: "emit", name: String(m.name), data: m.data ?? null });
+    } else if (msg.t === "tray") {
+      to(msg.kind === "menu" ? { id: item.id, kind: "menu", item: Number(msg.item) } : { id: item.id, kind: "click" });
+    } else if (msg.t === "hotkey") {
+      to({ id: item.id, kind: "press" });
+    }
+  }
+
+  /** A run ended: the shell removes all it opened. */
+  cleanup(run: string) {
+    let had = false;
+    for (const [label, item] of this.items) {
+      if (item.run !== run) continue;
+      this.items.delete(label);
+      had = true;
+    }
+    if (had) this.shell?.({ op: "cleanup", run });
+  }
+
+  /** What the shell shows of a run (for tests and the app's state). */
+  labels(run?: string) {
+    return [...this.items].filter(([, i]) => !run || i.run === run).map(([l]) => l);
+  }
+
+  private request(msg: Extract<ToShell, { req: number }>) {
+    const req = this.nextReq++;
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.replies.delete(req);
+        reject(new Error("The app didn't answer."));
+      }, 20_000);
+      this.replies.set(req, {
+        resolve: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      this.shell!({ ...msg, req });
+    });
+  }
+
+  /** A tray icon as base64 PNG: one of ICONS, or a PNG file the script names. */
+  private icon(icon: { name: string } | { path: string }): string {
+    if ("name" in icon) {
+      const file = join(iconDir(), `${icon.name}.png`);
+      if (!existsSync(file)) throw new Error(`There's no icon called "${icon.name}".`);
+      return readFileSync(file).toString("base64");
+    }
+    if (!/\.png$/i.test(icon.path)) throw new Error(`A tray icon file must be a PNG (got "${icon.path}").`);
+    if (!existsSync(icon.path)) throw new Error(`The tray icon file isn't there: ${icon.path}`);
+    return readFileSync(icon.path).toString("base64");
+  }
+}

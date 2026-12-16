@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { coerceParams, defineScript, text, number, boolean, select } from "@yenae/script";
+import { coerceParams, defineScript, text } from "@yenae/script";
 import { join, resolve } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ test("insideWorkspace refuses escapes", () => {
 describe("params", () => {
   const s = defineScript({
     name: "t",
-    params: { a: text(), n: number().default(3), b: boolean(), c: select(["x", "y"]).default("y"), o: text().optional() },
+    params: { a: {}, n: { type: "number", default: 3 }, b: { type: "boolean" }, c: { type: "select", options: ["x", "y"], default: "y" }, o: { optional: true } },
     run: () => {},
   });
   test("metadata is plain data", () => {
@@ -40,6 +40,10 @@ describe("params", () => {
   });
   test("coerce reports missing required values", () => {
     expect(() => coerceParams(s.meta.params, {})).toThrow(/Missing value for "a"/);
+  });
+  test("the old field builders and page say how to update", () => {
+    expect(() => text()).toThrow(/old Yenae Script API.*AGENTS\.md/s);
+    expect(() => defineScript({ name: "x", page: () => null, run() {} } as any)).toThrow(/old Yenae Script API/);
   });
 });
 

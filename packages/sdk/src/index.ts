@@ -1,25 +1,67 @@
 /**
- * yenae-script: the small API that Yenae Script scripts import.
+ * @yenae/script: the SDK that Yenae Script scripts import.
  *
- *   import { defineScript, text, folder, ask, show } from "@yenae/script";
+ *   import { defineScript, ask, show, window, tray, hotkey, notify } from "@yenae/script";
  *
  *   export default defineScript({
  *     name: "Say hello",
- *     params: { who: text().default("world") },
+ *     params: { who: { label: "Who", default: "world" } },
  *     async run({ who }) {
- *       show.markdown(`# Hello ${who}`);
+ *       show({ markdown: `# Hello ${who}` });
  *     },
  *   });
  *
- * The app reads `name`, `description`, `params` and `schedule` without calling
- * `run`, and builds a form from `params`. Keep real work inside `run`.
+ * Seven functions, each taking one options object (a plain string where it is the obvious
+ * common case). New features are new options, not new functions.
+ *
+ * The app reads `name`, `description`, `params` and `schedule` without calling `run`, and
+ * builds a form from `params`. Keep real work inside `run`.
  *
  * This file has no dependencies and works outside the app too: run it with
- * `bun scripts/my-script.ts --who=you` and prompts fall back to the terminal.
+ * `bun src/index.ts --who=you`; questions and results use the terminal.
  */
 
-// ---------------------------------------------------------------- params
+// ---------------------------------------------------------------- fields (params and ask)
 
+type Option = string | { value: string; label: string };
+
+interface FieldBase {
+  /** Shown above the input (a param defaults to its key). */
+  label?: string;
+  /** A hint under the input. */
+  description?: string;
+  /** May be left empty: the value is then `undefined`. */
+  optional?: boolean;
+}
+
+export type TextField = FieldBase & { type?: "text"; default?: string; placeholder?: string; multiline?: boolean };
+/** A password, API key or token: hidden in the form and never kept in run history. */
+export type SecretField = FieldBase & { type: "secret"; default?: string; placeholder?: string };
+export type NumberField = FieldBase & { type: "number"; default?: number; min?: number; max?: number };
+export type BooleanField = FieldBase & { type: "boolean"; default?: boolean };
+export type SelectField = FieldBase & { type: "select"; options: readonly Option[]; default?: string };
+export type PathField = FieldBase & { type: "file" | "folder"; default?: string };
+
+/** One input: a form field in `params`, or a question for `ask`. */
+export type Field = TextField | SecretField | NumberField | BooleanField | SelectField | PathField;
+export type FieldType = NonNullable<Field["type"]>;
+export const FIELD_TYPES: readonly FieldType[] = ["text", "secret", "number", "boolean", "select", "file", "folder"];
+
+type OptionValue<O> = O extends { value: infer V } ? V : O;
+type BaseValue<F> = F extends { type: "number" }
+  ? number
+  : F extends { type: "boolean" }
+    ? boolean
+    : F extends { type: "select"; options: readonly (infer O)[] }
+      ? OptionValue<O>
+      : string;
+/** The value a field gives: `{ type: "number" }` gives a number, a select one of its options. */
+export type FieldValue<F> = BaseValue<F> | (F extends { optional: true; default?: undefined } ? (F extends { type: "boolean" } ? never : undefined) : never);
+
+export type Fields = Record<string, Field>;
+export type FieldValues<P extends Fields> = { [K in keyof P]: FieldValue<P[K]> };
+
+/** How the app stores a field (what it draws the form from). */
 export type ParamKind = "text" | "number" | "boolean" | "select" | "file" | "folder";
 
 export interface ParamSpec {
@@ -28,7 +70,6 @@ export interface ParamSpec {
   description?: string;
   default?: unknown;
   optional?: boolean;
-  /** text: placeholder; select: options */
   placeholder?: string;
   multiline?: boolean;
   secret?: boolean;
@@ -37,41 +78,26 @@ export interface ParamSpec {
   max?: number;
 }
 
-export class Param<T> {
-  /** Type marker only; never set at runtime. */
-  declare readonly _type: T;
-  constructor(readonly spec: ParamSpec) {}
-  label(label: string): Param<T> {
-    return new Param<T>({ ...this.spec, label });
-  }
-  describe(description: string): Param<T> {
-    return new Param<T>({ ...this.spec, description });
-  }
-  default(value: T): Param<T> {
-    return new Param<T>({ ...this.spec, default: value });
-  }
-  optional(): Param<T | undefined> {
-    return new Param<T | undefined>({ ...this.spec, optional: true });
-  }
+const options = (list: readonly Option[]) => list.map((o) => (typeof o === "string" ? { value: o, label: o } : { value: String(o.value), label: String(o.label ?? o.value) }));
+
+/** A field as the app stores it. Throws a plain error for anything that isn't a field. */
+export function fieldSpec(key: string, field: Field): ParamSpec {
+  if (isOldParam(field)) throw oldApi(`${key}: text(), number(), select() and the other field builders`);
+  if (!field || typeof field !== "object" || Array.isArray(field)) throw new Error(`"${key}" isn't a field. Write it as an object, like { type: "text", label: "Name" }.`);
+  const type = field.type ?? "text";
+  if (!FIELD_TYPES.includes(type)) throw new Error(`"${key}" has type "${type}". Use one of: ${FIELD_TYPES.join(", ")}.`);
+  const f = field as Field & Record<string, any>;
+  const base = { label: f.label, description: f.description, default: f.default, optional: f.optional || undefined };
+  let spec: ParamSpec;
+  if (type === "select") {
+    if (!Array.isArray(f.options) || f.options.length === 0) throw new Error(`"${key}" is a select, so it needs options: ["a", "b"].`);
+    spec = { kind: "select", options: options(f.options) };
+  } else if (type === "secret") spec = { kind: "text", secret: true, placeholder: f.placeholder };
+  else if (type === "number") spec = { kind: "number", min: f.min, max: f.max };
+  else if (type === "text") spec = { kind: "text", placeholder: f.placeholder, multiline: f.multiline };
+  else spec = { kind: type };
+  return Object.fromEntries(Object.entries({ ...spec, ...base }).filter(([, v]) => v !== undefined)) as unknown as ParamSpec;
 }
-
-export const text = (opts: { placeholder?: string; multiline?: boolean; secret?: boolean } = {}) =>
-  new Param<string>({ kind: "text", ...opts });
-/** A password, API key or token: hidden in the form (with a button to show it) and never kept in run history. */
-export const secret = (opts: { placeholder?: string } = {}) => new Param<string>({ kind: "text", secret: true, ...opts });
-export const number = (opts: { min?: number; max?: number } = {}) =>
-  new Param<number>({ kind: "number", ...opts });
-export const boolean = () => new Param<boolean>({ kind: "boolean" });
-export const select = <const V extends string>(options: readonly (V | { value: V; label: string })[]) =>
-  new Param<V>({
-    kind: "select",
-    options: options.map((o) => (typeof o === "string" ? { value: o, label: o } : o)),
-  });
-export const file = () => new Param<string>({ kind: "file" });
-export const folder = () => new Param<string>({ kind: "folder" });
-
-export type Params = Record<string, Param<any>>;
-export type ParamValues<P extends Params> = { [K in keyof P]: P[K]["_type"] };
 
 // ---------------------------------------------------------------- scripts
 
@@ -80,7 +106,7 @@ export interface Schedule {
   every: string;
 }
 
-/** Icons a script can show in the app. Without one, the app draws the name's first letter. */
+/** Icons a script can show in the app (and in its tray icon). Without one, the app draws the name's first letter. */
 export const ICONS = [
   "archive", "bell", "book", "bookmark", "bot", "box", "calendar", "camera", "chart", "check", "clock", "cloud",
   "code", "copy", "cpu", "database", "dollar", "download", "drive", "file", "file-text", "film", "flame", "folder",
@@ -101,11 +127,9 @@ export interface ScriptMeta {
   schedule?: Schedule;
   /** The file defineScript was called in (for the app's editor and Show in folder). */
   file?: string;
-  /** Present when the script has a page: its window options. */
-  page?: { title?: string; width?: number; height?: number; onTop?: boolean };
 }
 
-/** A Zod object schema (zod 4), as an alternative to the builder for a script's form. */
+/** A Zod object schema (zod 4), as an alternative to plain fields for a script's form. */
 export interface ZodObjectLike<T = Record<string, unknown>> {
   _zod: unknown;
   safeParse(v: unknown): { success: true; data: T } | { success: false; error: unknown };
@@ -113,55 +137,19 @@ export interface ZodObjectLike<T = Record<string, unknown>> {
   _output?: T;
 }
 
-/** What a page gets: the latest state the script sent, and a way to call its actions. */
-export interface PageProps<S = any> {
-  /** What the script last sent with \`page.update(...)\` (undefined before it sends anything). */
-  state: S | undefined;
-  /** Calls one of the script's \`actions\` (in the running script, or on its own if it isn't running). */
-  call: (action: string, data?: unknown) => Promise<unknown>;
-}
-
-/** A page: a React component the app shows in its own small window. */
-export type PageRender<S = any> = (props: PageProps<S>) => unknown;
-
-export interface PageOptions<S = any> {
-  /** Window title (defaults to the script's name). */
-  title?: string;
-  width?: number;
-  height?: number;
-  /** Starts pinned on top of other windows (the window's pin button changes it). */
-  onTop?: boolean;
-  render: PageRender<S>;
-}
-
-/** Passed to run() and to actions. */
-export interface RunContext {
-  page: {
-    /** Sends state to the script's page (if it's open), which re-renders with it. */
-    update(state: unknown): void;
-  };
-}
-
-export interface ScriptDefinition<P extends Params | ZodObjectLike = Params> {
+export interface ScriptOptions<P extends Fields | ZodObjectLike = Fields> {
   name: string;
   description?: string;
   /** The tile icon in the app, e.g. "download". See ICONS. */
   icon?: IconName;
   /**
-   * The form: fields from this SDK's builder (\`text()\`, \`number()\`, …), or a Zod object
-   * schema. With Zod, \`.meta({ title: "Label" })\` names a field, \`.describe()\` adds a hint,
-   * and \`.meta({ kind: "folder" | "file" | "secret" })\` picks the input.
+   * The form: fields as plain objects (`{ type: "folder", label: "Photos" }`), or a Zod
+   * object schema. With Zod, `.meta({ title: "Label" })` names a field, `.describe()` adds a
+   * hint, and `.meta({ kind: "folder" | "file" | "secret" })` picks the input.
    */
   params?: P;
   schedule?: Schedule;
-  /**
-   * A page for this script, shown in its own window: React (with Tailwind and shadcn).
-   * Window options with \`render\`, or just the render function.
-   */
-  page?: PageOptions | PageRender;
-  /** Things the page can ask the script to do (\`call("pause")\`). */
-  actions?: Record<string, (data: any, ctx: RunContext) => unknown | Promise<unknown>>;
-  run: (params: P extends ZodObjectLike<infer T> ? T : P extends Params ? ParamValues<P> : never, ctx: RunContext) => unknown | Promise<unknown>;
+  run: (values: P extends ZodObjectLike<infer T> ? T : P extends Fields ? FieldValues<P> : never) => unknown | Promise<unknown>;
 }
 
 export const DEFINITION = Symbol.for("yenae-script.definition");
@@ -169,22 +157,17 @@ export const DEFINITION = Symbol.for("yenae-script.definition");
 export interface DefinedScript {
   [DEFINITION]: true;
   meta: ScriptMeta;
-  run: (params: Record<string, unknown>, ctx?: RunContext) => unknown | Promise<unknown>;
-  /** The page's render function (the app builds it for its window). */
-  render?: PageRender;
-  actions?: ScriptDefinition["actions"];
+  run: (values: Record<string, unknown>) => unknown | Promise<unknown>;
 }
 
-export function defineScript<P extends Params | ZodObjectLike = {}>(def: ScriptDefinition<P>): DefinedScript {
+export function defineScript<const P extends Fields | ZodObjectLike = {}>(def: ScriptOptions<P>): DefinedScript {
   const caller = callerFile();
-  // In a page's browser bundle only the page matters: the form (and Zod) isn't read there.
-  const inBrowser = typeof (globalThis as any).Bun === "undefined";
+  const old = def as unknown as Record<string, unknown>;
+  if (old.page || old.actions) throw oldApi("page and actions (a script's window is now window({ view }) inside run)");
   const zod = isZod(def.params) ? def.params : null;
-  const z = zod && !inBrowser ? zodModule(caller) : null;
-  const params: Record<string, ParamSpec> = z ? zodToSpecs(z, zod!) : {};
-  if (!zod) for (const [key, p] of Object.entries((def.params ?? {}) as Params)) params[key] = p.spec;
+  const params: Record<string, ParamSpec> = zod ? zodToSpecs(zodModule(caller), zod) : {};
+  if (!zod) for (const [key, field] of Object.entries((def.params ?? {}) as Fields)) params[key] = fieldSpec(key, field);
   const run = def.run as DefinedScript["run"];
-  const page = typeof def.page === "function" ? { render: def.page } : def.page;
   const script: DefinedScript = {
     [DEFINITION]: true,
     meta: {
@@ -194,26 +177,55 @@ export function defineScript<P extends Params | ZodObjectLike = {}>(def: ScriptD
       params,
       schedule: def.schedule,
       file: caller?.replace(/^file:\/\//, ""),
-      page: page ? { title: page.title, width: page.width, height: page.height, onTop: page.onTop } : undefined,
     },
-    render: page?.render,
-    actions: def.actions,
     // With Zod, values are checked (and converted) by the schema before the script sees them.
     run: zod
-      ? (values, ctx) => {
+      ? (values) => {
           const r = zod.safeParse(values);
           if (!r.success) throw new InputError(zodIssues(r.error, params));
-          return run(r.data as Record<string, unknown>, ctx);
+          return run(r.data as Record<string, unknown>);
         }
       : run,
   };
   // Run directly with `bun file.ts`: no app host, so run with CLI args.
   // (Not under `bun test`, which makes the test file the main module.)
-  if (!inBrowser && !host() && process.env.NODE_ENV !== "test" && isMainModule(caller)) {
+  if (!host() && process.env.NODE_ENV !== "test" && isMainModule(caller)) {
     queueMicrotask(() => runStandalone(script));
   }
   return script;
 }
+
+// ---------------------------------------------------------------- the old API
+
+/** The start of every error about the old API, so the app can offer to update the script. */
+export const OLD_API = "This script uses the old Yenae Script API";
+
+function oldApi(what: string) {
+  return new Error(`${OLD_API}: ${what}. Ask the AI to update it to the new SDK (see "Updating old scripts" in AGENTS.md).`);
+}
+
+function isOldParam(v: unknown): boolean {
+  return !!v && typeof v === "object" && "spec" in v && typeof (v as any).label === "function";
+}
+
+const removed = (what: string) => () => {
+  throw oldApi(what);
+};
+
+/** @deprecated Fields are plain objects now: `{ type: "text", label: "Name" }`. */
+export const text = removed("text()");
+/** @deprecated Fields are plain objects now: `{ type: "secret", label: "API key" }`. */
+export const secret = removed("secret()");
+/** @deprecated Fields are plain objects now: `{ type: "number", min: 1 }`. */
+export const number = removed("number()");
+/** @deprecated Fields are plain objects now: `{ type: "boolean" }`. */
+export const boolean = removed("boolean()");
+/** @deprecated Fields are plain objects now: `{ type: "select", options: ["a", "b"] }`. */
+export const select = removed("select()");
+/** @deprecated Fields are plain objects now: `{ type: "file" }`. */
+export const file = removed("file()");
+/** @deprecated Fields are plain objects now: `{ type: "folder" }`. */
+export const folder = removed("folder()");
 
 // ---------------------------------------------------------------- zod
 
@@ -277,18 +289,77 @@ function zodToSpecs(z: any, schema: ZodObjectLike): Record<string, ParamSpec> {
 export interface Host {
   ask(request: AskRequest): Promise<unknown>;
   show(item: ShowItem): void;
+  /** Windows, tray icons, hotkeys and notifications. Only inside the app. */
+  ui?: {
+    /** Sends a command to the app; resolves with its result or rejects with its error. */
+    send(cmd: UiCommand): Promise<unknown>;
+    /** Every event from the app (a window closed, a call from a view, a tray click…). */
+    listen(fn: (event: UiEvent) => void): void;
+    /** +1 while a window, tray icon or hotkey is open: the script keeps running. */
+    hold(delta: 1 | -1): void;
+  };
 }
 
 export type AskRequest =
-  | { kind: "text"; message: string; default?: string; secret?: boolean; multiline?: boolean }
-  | { kind: "select"; message: string; options: { value: string; label: string }[] }
+  | { kind: "text"; message: string; default?: string; secret?: boolean; multiline?: boolean; placeholder?: string }
+  | { kind: "number"; message: string; default?: number; min?: number; max?: number }
+  | { kind: "select"; message: string; options: { value: string; label: string }[]; default?: string }
   | { kind: "confirm"; message: string; default?: boolean }
-  | { kind: "file" | "folder"; message: string };
+  | { kind: "file" | "folder"; message: string; default?: string };
 
 export type ShowItem =
   | { kind: "text"; text: string }
   | { kind: "markdown"; markdown: string }
   | { kind: "table"; rows: Record<string, unknown>[] };
+
+/** Window options as sent to the app (paths made absolute, functions left out). */
+export interface WindowSpec {
+  view?: string;
+  html?: string;
+  url?: string;
+  title?: string;
+  size?: [number, number];
+  minSize?: [number, number];
+  at?: Position;
+  frame?: boolean;
+  transparent?: boolean;
+  onTop?: boolean;
+  resizable?: boolean;
+  skipTaskbar?: boolean;
+  visible?: boolean;
+  theme?: boolean;
+  state?: unknown;
+}
+
+export interface TraySpec {
+  icon?: { name: string } | { path: string };
+  tooltip?: string;
+  menu?: ({ label: string; enabled?: boolean; checked?: boolean } | { separator: true })[];
+}
+
+/** SDK -> app. `id` names the window, tray icon or hotkey within this run. */
+export type UiCommand =
+  | { op: "window.open"; id: string; options: WindowSpec }
+  | { op: "window.set"; id: string; options: Partial<WindowSpec> }
+  | { op: "window.emit"; id: string; name: string; data: unknown }
+  | { op: "window.reply"; id: string; call: number; value?: unknown; error?: string }
+  | { op: "window.focus"; id: string }
+  | { op: "window.close"; id: string }
+  | { op: "tray.open"; id: string; options: TraySpec }
+  | { op: "tray.set"; id: string; options: TraySpec }
+  | { op: "tray.close"; id: string }
+  | { op: "hotkey.open"; id: string; keys: string }
+  | { op: "hotkey.close"; id: string }
+  | { op: "notify"; title: string; body?: string };
+
+/** App -> SDK. */
+export type UiEvent =
+  | { id: string; kind: "closed" }
+  | { id: string; kind: "call"; call: number; name: string; data: unknown }
+  | { id: string; kind: "emit"; name: string; data: unknown }
+  | { id: string; kind: "click" }
+  | { id: string; kind: "menu"; item: number }
+  | { id: string; kind: "press" };
 
 export const HOST = Symbol.for("yenae-script.host");
 
@@ -296,7 +367,23 @@ function host(): Host | undefined {
   return (globalThis as any)[HOST];
 }
 
-/** The file that called defineScript, from the stack trace. */
+const NEEDS_APP = "Windows, tray icons and hotkeys need the Yenae Script app. Run this script from the app.";
+
+function ui() {
+  const u = host()?.ui;
+  if (!u) throw new Error(NEEDS_APP);
+  if (!listening.has(u)) {
+    listening.add(u);
+    u.listen((e) => handles.get(e.id)?.(e));
+  }
+  return u;
+}
+const listening = new WeakSet<object>();
+/** Open handles: id -> what to do with their events. */
+const handles = new Map<string, (e: UiEvent) => void>();
+let nextHandle = 1;
+
+/** The file that called into the SDK, from the stack trace. */
 function callerFile(): string | undefined {
   const lines = (new Error().stack ?? "").split("\n").slice(1);
   for (const line of lines) {
@@ -308,6 +395,13 @@ function callerFile(): string | undefined {
   }
 }
 
+/** A path the script gave, relative to the script's own file. */
+function fromCaller(path: string, caller: string | undefined): string {
+  if (/^([a-zA-Z]:[\\/]|[\\/])/.test(path) || !caller) return path;
+  const dir = caller.replace(/^file:\/\//, "").replace(/[\\/][^\\/]*$/, "");
+  return `${dir}/${path.replace(/^\.\//, "")}`;
+}
+
 /** True when the script calling defineScript was started directly (`bun my-script.ts`). */
 function isMainModule(caller: string | undefined): boolean {
   const main = (globalThis as any).Bun?.main ?? process.argv[1];
@@ -316,47 +410,80 @@ function isMainModule(caller: string | undefined): boolean {
   return norm(main) === norm(caller);
 }
 
-// ---------------------------------------------------------------- ask / show
+// ---------------------------------------------------------------- ask
 
-export const ask = {
-  text(message: string, opts: { default?: string; secret?: boolean; multiline?: boolean } = {}) {
-    return request<string>({ kind: "text", message, ...opts });
-  },
-  select<const V extends string>(message: string, options: readonly (V | { value: V; label: string })[]) {
-    return request<V>({
-      kind: "select",
-      message,
-      options: options.map((o) => (typeof o === "string" ? { value: o, label: o } : o)),
-    });
-  },
-  confirm(message: string, opts: { default?: boolean } = {}) {
-    return request<boolean>({ kind: "confirm", message, ...opts });
-  },
-  file(message = "Choose a file") {
-    return request<string>({ kind: "file", message });
-  },
-  folder(message = "Choose a folder") {
-    return request<string>({ kind: "folder", message });
-  },
-};
-
-export const show = {
-  text(text: string) {
-    emit({ kind: "text", text });
-  },
-  markdown(markdown: string) {
-    emit({ kind: "markdown", markdown });
-  },
-  table(rows: Record<string, unknown>[]) {
-    emit({ kind: "table", rows });
-  },
-};
-
-async function request<T>(req: AskRequest): Promise<T> {
+/**
+ * Asks the person something while the script runs and waits for the answer.
+ *
+ *   await ask("Your name")                                          // string
+ *   await ask({ label: "Delete 12 files?", type: "boolean" })       // boolean
+ *   await ask({ label: "Size", type: "select", options: ["s", "l"] }) // "s" | "l"
+ */
+export function ask(question: string): Promise<string>;
+export function ask<const F extends Field>(question: F & { label: string }): Promise<FieldValue<F>>;
+export async function ask(question: string | (Field & { label: string })): Promise<unknown> {
+  const field: Field & { label: string } = typeof question === "string" ? { label: question } : question;
+  if (!field || typeof field.label !== "string" || !field.label) throw new Error('ask() needs a question: ask("Your name") or ask({ label: "Your name" }).');
+  const spec = fieldSpec("question", field);
+  const message = field.label;
+  let req: AskRequest;
+  if (spec.kind === "boolean") req = { kind: "confirm", message, default: spec.default as boolean | undefined };
+  else if (spec.kind === "select") req = { kind: "select", message, options: spec.options!, default: spec.default as string | undefined };
+  else if (spec.kind === "number") req = { kind: "number", message, default: spec.default as number | undefined, min: spec.min, max: spec.max };
+  else if (spec.kind === "file" || spec.kind === "folder") req = { kind: spec.kind, message, default: spec.default as string | undefined };
+  else req = { kind: "text", message, default: spec.default as string | undefined, secret: spec.secret, multiline: spec.multiline, placeholder: spec.placeholder };
+  req = Object.fromEntries(Object.entries(req).filter(([, v]) => v !== undefined)) as AskRequest;
   const h = host();
-  if (h) return (await h.ask(req)) as T;
-  return terminalAsk(req) as T;
+  const answer = h ? await h.ask(req) : terminalAsk(req);
+  if (req.kind === "number") {
+    const n = typeof answer === "number" ? answer : Number(answer);
+    if (answer === "" || answer == null || Number.isNaN(n)) {
+      if (field.optional) return undefined;
+      throw new InputError(`"${message}" needs a number.`);
+    }
+    return n;
+  }
+  if (req.kind === "confirm") return answer === true || answer === "true";
+  if ((answer === "" || answer == null) && field.optional) return undefined;
+  return answer == null ? "" : String(answer);
 }
+
+// The old ask.text(), ask.select()… are gone: ask({ … }) does all of them.
+for (const k of ["text", "select", "confirm", "file", "folder"]) (ask as any)[k] = removed(`ask.${k}() (use ask({ … }))`);
+
+// ---------------------------------------------------------------- show
+
+export interface ShowOptions {
+  /** A heading above what follows. */
+  title?: string;
+  text?: string;
+  markdown?: string;
+  /** Rows: one object per row, its keys are the columns. */
+  table?: Record<string, unknown>[];
+  /** Any value, shown as readable JSON. */
+  json?: unknown;
+}
+
+/**
+ * Shows a result in the app (kept in the run's history).
+ *
+ *   show("Done")
+ *   show({ markdown: "# Report" })
+ *   show({ title: "Biggest files", table: rows })
+ */
+export function show(what: string | ShowOptions): void {
+  if (typeof what === "string") return emit({ kind: "text", text: what });
+  if (!what || typeof what !== "object" || Array.isArray(what)) return emit({ kind: "text", text: JSON.stringify(what, null, 2) ?? String(what) });
+  const known = ["title", "text", "markdown", "table", "json"].some((k) => k in what);
+  if (!known) return emit({ kind: "markdown", markdown: "```json\n" + JSON.stringify(what, null, 2) + "\n```" });
+  if (what.title) emit({ kind: "markdown", markdown: `### ${what.title}` });
+  if (what.text !== undefined) emit({ kind: "text", text: String(what.text) });
+  if (what.markdown !== undefined) emit({ kind: "markdown", markdown: String(what.markdown) });
+  if (what.table !== undefined) emit({ kind: "table", rows: Array.isArray(what.table) ? what.table : [] });
+  if (what.json !== undefined) emit({ kind: "markdown", markdown: "```json\n" + JSON.stringify(what.json, null, 2) + "\n```" });
+}
+
+for (const k of ["text", "markdown", "table"]) (show as any)[k] = removed(`show.${k}() (use show({ ${k}: … }))`);
 
 function emit(item: ShowItem) {
   const h = host();
@@ -364,6 +491,330 @@ function emit(item: ShowItem) {
   if (item.kind === "text") console.log(item.text);
   else if (item.kind === "markdown") console.log(item.markdown);
   else console.table(item.rows);
+}
+
+// ---------------------------------------------------------------- window
+
+/** Where a window opens: a corner or the centre of the screen, at the mouse, or a point. */
+export type Position = "center" | "top-left" | "top-right" | "bottom-left" | "bottom-right" | "cursor" | { x: number; y: number };
+
+export interface WindowOptions<S = unknown> {
+  /** A React component file (default export), e.g. "./timer.tsx", next to the script. */
+  view?: string;
+  /** Or a plain HTML file next to the script. */
+  html?: string;
+  /** Or any web address (gets no `state`, `api` or events). */
+  url?: string;
+  /** Windows with the same id are one window: opening it again shows and focuses it. Defaults to the view, html or url. */
+  id?: string;
+  title?: string;
+  /** [width, height] in pixels. */
+  size?: [number, number];
+  minSize?: [number, number];
+  at?: Position;
+  /** false: no title bar or border (mark a drag area with `data-drag`). */
+  frame?: boolean;
+  transparent?: boolean;
+  onTop?: boolean;
+  resizable?: boolean;
+  /** Keep it out of the taskbar. */
+  skipTaskbar?: boolean;
+  /** false: open hidden, show later with `win.set({ visible: true })`. */
+  visible?: boolean;
+  /** false: none of the app's styles (bring your own). */
+  theme?: boolean;
+  /** What the view gets from `useScript().state`. */
+  state?: S;
+  /** Functions the view can call: `useScript().api.name(data)`. They run here, in the script. */
+  api?: Record<string, (data?: any) => unknown>;
+  onClose?: () => void;
+}
+
+type Settable<S> = Pick<WindowOptions<S>, "title" | "size" | "minSize" | "at" | "onTop" | "resizable" | "skipTaskbar" | "visible" | "state">;
+
+export interface WindowHandle<S = unknown> {
+  readonly id: string;
+  /** The latest state sent to the view. */
+  readonly state: S | undefined;
+  readonly visible: boolean;
+  /** Changes options; `state` is merged into the current state and sent to the view. */
+  set(options: Settable<Partial<S> & S>): void;
+  focus(): void;
+  /** Sends an event to the view (`useScript().on(name, fn)`). */
+  emit(name: string, data?: unknown): void;
+  /** Listens for events from the view (`useScript().emit(name, data)`). Returns a function that stops listening. */
+  on(name: string, fn: (data: any) => void): () => void;
+  /** The window's own api, callable from the script too. */
+  readonly api: Record<string, (data?: any) => unknown>;
+  close(): Promise<void>;
+  /** Resolves when the window has closed (by the person or by close()). */
+  readonly closed: Promise<void>;
+}
+
+const windows = new Map<string, WindowHandle<any>>();
+
+/**
+ * Opens a window: a React view, an HTML file or a web address.
+ *
+ *   const win = await window({ view: "./timer.tsx", size: [240, 96], onTop: true, state, api });
+ */
+export async function window<S = unknown>(options: WindowOptions<S>): Promise<WindowHandle<S>> {
+  const caller = callerFile();
+  const u = ui();
+  const sources = [options.view, options.html, options.url].filter(Boolean);
+  if (sources.length !== 1) throw new Error("A window needs one of view, html or url: window({ view: \"./my-view.tsx\" }).");
+  const key = options.id ?? String(sources[0]);
+  const existing = windows.get(key);
+  if (existing) {
+    const { state, ...rest } = options;
+    existing.set({ ...pickSettable(rest), visible: true, ...(state !== undefined ? { state } : {}) });
+    existing.focus();
+    return existing as WindowHandle<S>;
+  }
+
+  const id = `w${nextHandle++}`;
+  const listeners = new Map<string, Set<(d: any) => void>>();
+  const api = options.api ?? {};
+  let state = options.state as S | undefined;
+  let visible = options.visible !== false;
+  let open = true;
+  let markClosed!: () => void;
+  const closed = new Promise<void>((r) => (markClosed = r));
+
+  const spec: WindowSpec = {
+    ...pickSettable(options),
+    view: options.view && fromCaller(options.view, caller),
+    html: options.html && fromCaller(options.html, caller),
+    url: options.url,
+    frame: options.frame,
+    transparent: options.transparent,
+    theme: options.theme,
+    state,
+  };
+
+  const end = () => {
+    if (!open) return;
+    open = false;
+    handles.delete(id);
+    windows.delete(key);
+    u.hold(-1);
+    try {
+      options.onClose?.();
+    } finally {
+      markClosed();
+    }
+  };
+
+  handles.set(id, async (e) => {
+    if (e.kind === "closed") return end();
+    if (e.kind === "emit") for (const fn of listeners.get(e.name) ?? []) fn(e.data);
+    if (e.kind === "call") {
+      try {
+        const fn = api[e.name];
+        if (typeof fn !== "function") throw new Error(`This window's api has no "${e.name}".`);
+        const value = await fn(e.data);
+        await u.send({ op: "window.reply", id, call: e.call, value: value === undefined ? null : value });
+      } catch (err: any) {
+        await u.send({ op: "window.reply", id, call: e.call, error: err?.message ?? String(err) }).catch(() => {});
+      }
+    }
+  });
+  u.hold(1);
+  try {
+    await u.send({ op: "window.open", id, options: clean(spec) });
+  } catch (err) {
+    end();
+    throw err;
+  }
+
+  const handle: WindowHandle<S> = {
+    id: key,
+    get state() {
+      return state;
+    },
+    get visible() {
+      return visible;
+    },
+    set(opts) {
+      if (!open) return;
+      const next: Partial<WindowSpec> = pickSettable(opts as WindowOptions<S>);
+      if (opts.visible !== undefined) visible = opts.visible;
+      if (opts.state !== undefined) {
+        state = isPlain(state) && isPlain(opts.state) ? ({ ...state, ...opts.state } as S) : (opts.state as S);
+        next.state = state;
+      }
+      void u.send({ op: "window.set", id, options: clean(next) }).catch(() => {});
+    },
+    focus() {
+      if (open) void u.send({ op: "window.focus", id }).catch(() => {});
+    },
+    emit(name, data) {
+      if (open) void u.send({ op: "window.emit", id, name, data: data ?? null }).catch(() => {});
+    },
+    on(name, fn) {
+      const set = listeners.get(name) ?? new Set();
+      set.add(fn);
+      listeners.set(name, set);
+      return () => set.delete(fn);
+    },
+    api,
+    async close() {
+      if (!open) return;
+      await u.send({ op: "window.close", id }).catch(() => {});
+      end();
+    },
+    closed,
+  };
+  windows.set(key, handle);
+  return handle;
+}
+
+function pickSettable(o: Partial<WindowOptions<any>>): Partial<WindowSpec> {
+  const { title, size, minSize, at, onTop, resizable, skipTaskbar, visible } = o;
+  return clean({ title, size, minSize, at, onTop, resizable, skipTaskbar, visible });
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+// ---------------------------------------------------------------- tray
+
+export type MenuItem = { label: string; onClick?: () => void; enabled?: boolean; checked?: boolean } | { separator: true };
+
+export interface TrayOptions {
+  /** A name from ICONS, or a PNG file next to the script ("./icon.png"). Defaults to the script's icon. */
+  icon?: IconName | (string & {});
+  tooltip?: string;
+  /** The right-click menu. */
+  menu?: MenuItem[];
+  /** A left click on the icon. */
+  onClick?: () => void;
+}
+
+export interface TrayHandle {
+  /** Changes the icon, tooltip or menu. */
+  set(options: TrayOptions): void;
+  close(): Promise<void>;
+  readonly closed: Promise<void>;
+}
+
+/** Adds the script's own icon to the system tray, with a menu. */
+export async function tray(options: TrayOptions = {}): Promise<TrayHandle> {
+  const caller = callerFile();
+  const u = ui();
+  const id = `t${nextHandle++}`;
+  let current = options;
+  let open = true;
+  let markClosed!: () => void;
+  const closed = new Promise<void>((r) => (markClosed = r));
+  const spec = (o: TrayOptions): TraySpec =>
+    clean({
+      icon: o.icon === undefined ? undefined : (ICONS as readonly string[]).includes(o.icon) ? { name: o.icon } : { path: fromCaller(o.icon, caller) },
+      tooltip: o.tooltip,
+      menu: o.menu?.map((m) => ("separator" in m ? { separator: true as const } : clean({ label: m.label, enabled: m.enabled, checked: m.checked }))),
+    });
+  const end = () => {
+    if (!open) return;
+    open = false;
+    handles.delete(id);
+    u.hold(-1);
+    markClosed();
+  };
+  handles.set(id, (e) => {
+    if (e.kind === "click") current.onClick?.();
+    else if (e.kind === "menu") {
+      const item = current.menu?.[e.item];
+      if (item && !("separator" in item)) item.onClick?.();
+    } else if (e.kind === "closed") end();
+  });
+  u.hold(1);
+  try {
+    await u.send({ op: "tray.open", id, options: spec(options) });
+  } catch (err) {
+    end();
+    throw err;
+  }
+  return {
+    set(o) {
+      if (!open) return;
+      current = { ...current, ...o };
+      void u.send({ op: "tray.set", id, options: spec(o) }).catch(() => {});
+    },
+    async close() {
+      if (!open) return;
+      await u.send({ op: "tray.close", id }).catch(() => {});
+      end();
+    },
+    closed,
+  };
+}
+
+// ---------------------------------------------------------------- hotkey
+
+export interface HotkeyOptions {
+  /** Like "Ctrl+Alt+P" or "Ctrl+Shift+Space". */
+  keys: string;
+  onPress: () => void;
+}
+
+export interface HotkeyHandle {
+  close(): Promise<void>;
+  readonly closed: Promise<void>;
+}
+
+/** A global shortcut: works while any program is in front. Throws if another program has the keys. */
+export async function hotkey(options: HotkeyOptions): Promise<HotkeyHandle> {
+  if (!options || typeof options.keys !== "string" || typeof options.onPress !== "function") throw new Error('hotkey() needs keys and onPress: hotkey({ keys: "Ctrl+Alt+P", onPress() { … } }).');
+  const u = ui();
+  const id = `k${nextHandle++}`;
+  let open = true;
+  let markClosed!: () => void;
+  const closed = new Promise<void>((r) => (markClosed = r));
+  const end = () => {
+    if (!open) return;
+    open = false;
+    handles.delete(id);
+    u.hold(-1);
+    markClosed();
+  };
+  handles.set(id, (e) => {
+    if (e.kind === "press") options.onPress();
+    else if (e.kind === "closed") end();
+  });
+  u.hold(1);
+  try {
+    await u.send({ op: "hotkey.open", id, keys: options.keys });
+  } catch (err) {
+    end();
+    throw err;
+  }
+  return {
+    async close() {
+      if (!open) return;
+      await u.send({ op: "hotkey.close", id }).catch(() => {});
+      end();
+    },
+    closed,
+  };
+}
+
+// ---------------------------------------------------------------- notify
+
+export interface NotifyOptions {
+  title: string;
+  body?: string;
+}
+
+/** A system notification. Outside the app it prints to the terminal. */
+export async function notify(what: string | NotifyOptions): Promise<void> {
+  const o = typeof what === "string" ? { title: what } : what;
+  if (!o || !o.title) throw new Error('notify() needs a title: notify("Done") or notify({ title: "Done", body: "…" }).');
+  const u = host()?.ui;
+  if (!u) {
+    console.log(o.body ? `${o.title}: ${o.body}` : o.title);
+    return;
+  }
+  await u.send(clean({ op: "notify" as const, title: o.title, body: o.body }));
 }
 
 // ---------------------------------------------------------------- standalone fallback
@@ -381,10 +832,12 @@ function terminalAsk(req: AskRequest): unknown {
       const a = Number(p(req.message, "1"));
       return req.options[Math.max(0, a - 1)]?.value;
     }
+    case "number":
+      return p(req.message, req.default === undefined ? undefined : String(req.default)) ?? "";
     case "text":
       return p(req.message, req.default) ?? "";
     default:
-      return p(`${req.message} (path)`) ?? "";
+      return p(`${req.message} (path)`, req.default) ?? "";
   }
 }
 
@@ -399,9 +852,9 @@ function parseArgs(argv: string[]): Record<string, string> {
 
 async function runStandalone(script: DefinedScript) {
   const args = parseArgs(process.argv.slice(2));
-  const values = coerceParams(script.meta.params, args);
   try {
-    const result = await script.run(values, { page: { update() {} } });
+    const values = coerceParams(script.meta.params, args);
+    const result = await script.run(values);
     if (result !== undefined) console.log(typeof result === "string" ? result : JSON.stringify(result, null, 2));
   } catch (e) {
     console.error(e);
@@ -409,11 +862,8 @@ async function runStandalone(script: DefinedScript) {
   }
 }
 
-/** Fill defaults and convert strings to the param's type. Throws on a missing required value. */
-export function coerceParams(
-  specs: Record<string, ParamSpec>,
-  input: Record<string, unknown>,
-): Record<string, unknown> {
+/** Fill defaults and convert strings to the field's type. Throws on a missing required value. */
+export function coerceParams(specs: Record<string, ParamSpec>, input: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, spec] of Object.entries(specs)) {
     let v = input[key];

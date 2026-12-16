@@ -25,56 +25,86 @@ function send(msg: ToEngine) {
   process.send?.(msg);
 }
 
-// The IPC channel keeps the process alive. Hold it only while waiting on an answer,
-// so plain scripts exit on their own like they would under `bun script.ts`.
+// The IPC channel keeps the process alive. Hold it only while waiting on the app (an answer,
+// a window or tray icon that is open), so plain scripts exit on their own like under `bun script.ts`.
 channel?.unref();
-let waiting = 0;
-const pending = new Map<number, (v: unknown) => void>();
+let holds = 0;
+function hold(delta: 1 | -1) {
+  holds += delta;
+  if (delta === 1 && holds === 1) channel?.ref();
+  if (holds === 0) {
+    channel?.unref();
+    maybeDone();
+  }
+}
+
+/** run() has returned; the run ends once nothing else holds it open. */
+let ran = false;
+let doneSent = false;
+function maybeDone() {
+  if (ran && holds === 0 && !doneSent) {
+    doneSent = true;
+    send({ t: "done" });
+  }
+}
+
+const answers = new Map<number, (v: unknown) => void>();
+const uiReplies = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+let uiListener: ((e: any) => void) | undefined;
 let nextId = 1;
 
-/** What run() and actions get: page.update sends state to the script's page. */
-const ctx = { page: { update: (state: unknown) => send({ t: "page", state }) } };
-let current: Definition | undefined;
-
-process.on("message", async (msg: ToRunner) => {
-  if (msg.t === "action") {
-    // The page asked the running script to do something.
-    try {
-      const fn = current?.actions?.[msg.name];
-      if (!fn) throw new Error(`This script has no action called "${msg.name}".`);
-      send({ t: "actionDone", id: msg.id, value: await fn(msg.data, ctx) });
-    } catch (e: any) {
-      send({ t: "actionDone", id: msg.id, error: e?.message ?? String(e) });
-    }
-    return;
-  }
+process.on("message", (msg: ToRunner) => {
   if (msg.t === "answer") {
-    const resolve = pending.get(msg.id);
+    const resolve = answers.get(msg.id);
     if (!resolve) return;
-    pending.delete(msg.id);
-    if (--waiting === 0) channel?.unref();
+    answers.delete(msg.id);
     resolve(msg.value);
+    hold(-1);
+  } else if (msg.t === "uiDone") {
+    const r = uiReplies.get(msg.id);
+    if (!r) return;
+    uiReplies.delete(msg.id);
+    if (msg.error) r.reject(new Error(msg.error));
+    else r.resolve(msg.value);
+    hold(-1);
+  } else if (msg.t === "uiEvent") {
+    uiListener?.(msg.event);
   }
 });
 
+const duringDescribe = (what: string) => new Error(`${what} ran while the app was reading the script's form. Move it inside run().`);
+
 (globalThis as any)[HOST] = {
   ask(request: any) {
-    if (mode === "describe") {
-      return Promise.reject(new Error(`ask.${request.kind}() ran while reading the script's params. Move it inside run().`));
-    }
+    if (mode === "describe") return Promise.reject(duringDescribe("ask()"));
     const id = nextId++;
-    if (waiting++ === 0) channel?.ref();
+    hold(1);
     return new Promise((resolve) => {
-      pending.set(id, resolve);
+      answers.set(id, resolve);
       send({ t: "ask", id, request });
     });
   },
   show(item: any) {
     send({ t: "show", item });
   },
+  ui: {
+    send(cmd: any) {
+      if (mode === "describe") return Promise.reject(duringDescribe(cmd.op.split(".")[0] + "()"));
+      const id = nextId++;
+      hold(1);
+      return new Promise((resolve, reject) => {
+        uiReplies.set(id, { resolve, reject });
+        send({ t: "ui", id, cmd });
+      });
+    },
+    listen(fn: (e: any) => void) {
+      uiListener = fn;
+    },
+    hold,
+  },
 };
 
-type Definition = { meta: any; run: (p: Record<string, unknown>, ctx: unknown) => unknown; actions?: Record<string, (data: unknown, ctx: unknown) => unknown> };
+type Definition = { meta: any; run: (p: Record<string, unknown>) => unknown };
 const isDefinition = (v: any): v is Definition => !!v && typeof v === "object" && !!v[DEFINITION];
 
 /** Every script the entry exports: the default export and each named one. */
@@ -98,8 +128,8 @@ function fail(e: unknown) {
 }
 
 async function main() {
-  if (!scriptPath || (mode !== "describe" && mode !== "run" && mode !== "action")) {
-    console.error("usage: runner <describe|run|action> <entry>");
+  if (!scriptPath || (mode !== "describe" && mode !== "run")) {
+    console.error("usage: runner <describe|run> <entry>");
     process.exit(2);
   }
   if (mode === "describe") process.env.YENAE_DESCRIBE = "1";
@@ -115,25 +145,19 @@ async function main() {
 
   const def = mod[exportName];
   if (!isDefinition(def)) throw new Error(`The package doesn't export a script called "${exportName}".`);
-  current = def;
-
-  // One action on its own (the page called it while the script wasn't running).
-  if (mode === "action") {
-    const name = process.env.YENAE_ACTION ?? "";
-    const fn = def.actions?.[name];
-    if (!fn) throw new Error(`This script has no action called "${name}".`);
-    const value = await fn(JSON.parse(process.env.YENAE_ACTION_DATA || "null"), ctx);
-    send({ t: "actionDone", id: 0, value });
-    send({ t: "done" });
-    return;
-  }
 
   const input = JSON.parse(process.env.YENAE_PARAMS || "{}");
   const values = coerce(def.meta.params ?? {}, input);
-  const result = await def.run(values, ctx);
+  const result = await def.run(values);
   toShow(result);
-  send({ t: "done" });
+  ran = true;
+  maybeDone();
 }
 
+// An error in a click or call handler is reported; the script keeps going.
 process.on("unhandledRejection", fail);
-main().catch(fail);
+// An error from run() itself ends the run, even with a window open.
+main().catch((e) => {
+  fail(e);
+  setTimeout(() => process.exit(1), 100);
+});

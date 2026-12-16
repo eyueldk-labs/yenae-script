@@ -1,9 +1,12 @@
 /**
  * Yenae Script engine. The desktop app starts it as a background process:
  *
- *   bun main.js --data <app data dir> [--workspace <dir>] [--port 47321] [--exit-with-stdin]
+ *   bun main.js --data <app data dir> [--workspace <dir>] [--port 47321] [--exit-with-stdin] [--ui-stdio]
  *
  * It prints one line, `YENAE_READY {"port":…,"token":…}`, once it is listening.
+ *
+ * With --ui-stdio the app's shell shows scripts' windows, tray icons and hotkeys: the engine
+ * writes `YENAE_UI {json}` lines to stdout and reads JSON lines from stdin (see ui.ts).
  */
 import { resolve } from "node:path";
 import { Engine } from "./engine";
@@ -48,6 +51,26 @@ async function isOurEngine(port: number, token: string) {
   } catch {
     return false;
   }
+}
+
+if (process.argv.includes("--ui-stdio")) {
+  engine.ui.attach((msg) => process.stdout.write(`YENAE_UI ${JSON.stringify(msg)}\n`));
+  let buf = "";
+  process.stdin.on("data", (chunk) => {
+    buf += chunk.toString();
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      try {
+        engine.ui.fromShell(JSON.parse(line));
+      } catch (e: any) {
+        console.error(`bad message from the app: ${e?.message ?? e}`);
+      }
+    }
+  });
+  process.stdin.resume();
 }
 
 const shutdown = () => {

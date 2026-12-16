@@ -5,8 +5,8 @@ import { Store, type ScheduleRow } from "./db";
 import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
 import { findLegacy, packageStamp, scanWorkspace, type Project, type ScriptInfo } from "./scan";
-import { addPackage, ensurePageDeps, missingPackage } from "./install";
-import { BUN, PAGEBUILD } from "./paths";
+import { Ui } from "./ui";
+import { runtimeDir } from "./views";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
 import { AGENTS, type AgentPick, agentCommand, agentModels, detectAgents } from "./agents";
@@ -41,6 +41,8 @@ export interface Preset {
 export class Engine {
   store: Store;
   runs: Runs;
+  /** Scripts' windows, tray icons and hotkeys (shown by the app's shell). */
+  ui: Ui;
   scheduler: Scheduler;
   settings: Settings;
   projects: Project[] = [];
@@ -61,6 +63,17 @@ export class Engine {
     this.settings = this.loadSettings(overrides);
     this.store = new Store(dataDir);
     this.runs = new Runs(this.store);
+    this.ui = new Ui({
+      toRun: (run, event) => this.runs.toScript(run, { t: "uiEvent", event }),
+      script: (run) => {
+        const r = this.runs.live.get(run);
+        const script = r && this.scripts.find((s) => s.id === r.script);
+        const project = script && this.projects.find((p) => p.id === script.project);
+        return script && project ? { pkgDir: project.dir, name: script.name, icon: script.icon } : undefined;
+      },
+      runtime: () => runtimeDir(this.dataDir),
+    });
+    this.runs.ui = this.ui;
     this.scheduler = new Scheduler(this.store, (s) => this.runScheduled(s));
   }
 
@@ -400,6 +413,8 @@ export class Engine {
       moved: (this.store.getValue("moved") as Record<string, string> | null) ?? {},
       // Scripts in an older layout this app no longer reads: "Update my scripts" converts them.
       legacy: findLegacy(this.settings.workspace),
+      // Scripts on the SDK's old API: the same "Update them" brings them up to date.
+      oldApi: this.oldApiScripts().map((s) => s.id),
       presets: this.presets(),
       platform: process.platform,
     };
@@ -595,24 +610,35 @@ ${text}
     return this.store.listRuns(CHAT, limit);
   }
 
+  /** Scripts that use the SDK's old API (field builders, ask.text, show.table, page, actions). */
+  oldApiScripts() {
+    return this.scripts.filter((s) => s.oldApi);
+  }
+
   /**
-   * Converts scripts in an older layout to packages (in the chat), recording old -> new ids in
-   * .yenae/moves.json so their history and settings follow.
+   * Brings old scripts up to date (in the chat): converts scripts in an older layout to
+   * packages, recording old -> new ids in .yenae/moves.json so their history and settings
+   * follow, and rewrites scripts that use the SDK's old API.
    */
   updateScripts(pick: AgentPick) {
     const legacy = findLegacy(this.settings.workspace);
-    if (!legacy.length) throw new Error("Your scripts are already up to date.");
-    return this.chat(
-      pick,
-      `Convert my scripts to the package layout described in AGENTS.md. These are in an older layout:
+    const old = this.oldApiScripts();
+    if (!legacy.length && !old.length) throw new Error("Your scripts are already up to date.");
+    const parts: string[] = [];
+    if (legacy.length)
+      parts.push(`Convert my scripts to the package layout described in AGENTS.md. These are in an older layout:
 ${legacy.map((l) => `- ${l}`).join("\n")}
 
 For each: make (or reuse) a package folder with package.json ("main": "src/index.ts", dependencies including "@yenae/script": "file:../.yenae/sdk" and any packages the script used), tsconfig.json, src/index.ts exporting the scripts, and the scripts under src/scripts/. Scripts that belong together may share a package. Keep each script's behaviour exactly the same; a script without defineScript becomes one (no form fields unless it needs them). Move shared code into src/lib/.
 Then write .yenae/moves.json: a JSON object mapping each old script id (its old path, as listed above, e.g. "week-number.ts" or "tools/scripts/a.ts") to its new id ("package" for a package's default export, "package#name" for a named one).
-Move the old files and folders into .yenae/before-packages/ (don't delete them). Run bun install in each new package. Finally, check with list_scripts that every script loads.`,
-      undefined,
-      "Update my scripts to the new layout",
-    );
+Move the old files and folders into .yenae/before-packages/ (don't delete them). Run bun install in each new package.`);
+    if (old.length || legacy.length)
+      parts.push(`Update ${legacy.length ? "every script (including the converted ones) that uses" : "these scripts, which use"} the old script API, as described in "Updating old scripts" in AGENTS.md:
+${old.map((s) => `- ${s.id} (${toPosix(relative(this.settings.workspace, s.file))})`).join("\n") || "- (check each converted script)"}
+
+Keep each script's behaviour the same. A page becomes a window with a view file; actions become the window's api.`);
+    parts.push("Finally, check with list_scripts that every script loads, and run any script you changed that needs no answers to check it works.");
+    return this.chat(pick, parts.join("\n\n"), undefined, "Update my scripts");
   }
 
   /**
@@ -624,7 +650,8 @@ Move the old files and folders into .yenae/before-packages/ (don't delete them).
     const ws = this.settings.workspace;
     const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${script.project}/ (written in ${toPosix(relative(ws, script.file))})`;
     const runId = crypto.randomUUID();
-    const prompt = `You are working in a Yenae Script workspace (a folder of small TypeScript scripts). Read AGENTS.md first: it explains defineScript, the form fields, ask and show.
+    const prompt = `You are working in a Yenae Script workspace (a folder of small TypeScript scripts). Read AGENTS.md first: it explains defineScript, the form fields, ask, show and windows.
+If the script uses the old API (field builders like text(), ask.text, show.table, page or actions), update it to the current one as described in "Updating old scripts" in AGENTS.md.
 
 Task: ${instructions.trim() || "Improve this script."}
 
@@ -679,48 +706,6 @@ The person using this app may not be technical. Finish with one or two plain sen
   open(scriptId: string) {
     const path = this.scriptPath(scriptId);
     return { path, editor: openInEditor(this.settings.workspace, path) };
-  }
-
-  private pageBuilds = new Map<string, Promise<string>>();
-
-  /**
-   * Builds a script's page (React, Tailwind) into its package's dist/pages/<export>/ when the
-   * package changed since the last build, adding what pages need the first time. Returns the folder.
-   */
-  buildPage(scriptId: string): Promise<string> {
-    const script = this.script(scriptId);
-    if (!script.page) return Promise.reject(new Error("This script has no page."));
-    const running = this.pageBuilds.get(scriptId);
-    if (running) return running;
-    const project = this.projects.find((p) => p.id === script.project)!;
-    const p = (async () => {
-      const outdir = join(project.dir, "dist", "pages", script.export);
-      await ensurePageDeps(project.dir);
-      const stamp = packageStamp(project.dir);
-      const stampFile = join(outdir, ".stamp");
-      if (existsSync(join(outdir, "index.html")) && existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return outdir;
-      // Packages the page imports but its package doesn't list are added (a few at most).
-      for (const added = new Set<string>(); ; ) {
-        const proc = Bun.spawn([BUN, PAGEBUILD, script.path, script.export, outdir], { cwd: project.dir, env: { ...process.env }, stdout: "pipe", stderr: "pipe", stdin: "ignore", windowsHide: true } as any);
-        const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
-        if ((await proc.exited) === 0) break;
-        const msg = (err || out).trim().split("\n").slice(-8).join("\n") || "The page didn't build.";
-        const name = missingPackage(msg);
-        if (!name || added.has(name) || added.size >= 5) throw new Error(msg);
-        added.add(name);
-        await addPackage(project.dir, name);
-      }
-      writeFileSync(stampFile, packageStamp(project.dir));
-      return outdir;
-    })().finally(() => this.pageBuilds.delete(scriptId));
-    this.pageBuilds.set(scriptId, p);
-    return p;
-  }
-
-  /** A page called one of its script's actions. */
-  pageAction(scriptId: string, name: string, data: unknown) {
-    const script = this.script(scriptId);
-    return this.runs.action(script, this.projects.find((p) => p.id === script.project)!, name, data);
   }
 
   /** Where a script's file is on disk, in the system's own form (for "Show in folder"). */

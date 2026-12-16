@@ -1,6 +1,6 @@
 # Yenae Script
 
-A small desktop app for your own TypeScript scripts. Pick a script, fill in its form, run it, and watch the output. Scripts can ask questions while they run, show tables and markdown, and run on a schedule from the tray. Each script is a card that says what it does, grouped by its package. The tray's right-click menu runs any script, grouped the same way. Click one and its form opens beside the list. Anything that needs you, a question waiting for an answer or a schedule that failed, shows at the top in plain words. Local agents (Claude Code, Codex, …) can write and run scripts through its MCP server.
+A small desktop app for your own TypeScript scripts. Pick a script, fill in its form, run it, and watch the output. Scripts can ask questions while they run, show tables and markdown, open their own windows, add a tray icon or a global hotkey, and run on a schedule from the tray. Each script is a card that says what it does, grouped by its package. The tray's right-click menu runs any script, grouped the same way. Click one and its form opens beside the list. Anything that needs you, a question waiting for an answer or a schedule that failed, shows at the top in plain words. Local agents (Claude Code, Codex, …) can write and run scripts through its MCP server.
 
 ## How scripts are organised
 
@@ -22,19 +22,21 @@ yenae-scripts/
 The app runs `bun install` in a package when its `package.json` changes. Scripts in an older layout (loose files, or packages with a `scripts/` folder and no entry) aren't read; the app offers to have your agent convert them, and the agent records old → new ids in `.yenae/moves.json` so history, schedules and presets follow.
 
 ```ts
-import { defineScript, text, folder, ask, show } from "@yenae/script";
+import { defineScript, ask, show } from "@yenae/script";
 
 export default defineScript({
   name: "Update unpacked extension",
-  params: { zipUrl: text(), target: folder() },
+  params: { zipUrl: { label: "Zip URL" }, target: { type: "folder", label: "Extension folder" } },
   icon: "download",                    // the tile icon (see ICONS in the SDK)
   schedule: { every: "10m" },          // suggested; switched on in the app
   async run({ zipUrl, target }) {
-    if (!(await ask.confirm(`Mirror into ${target}?`))) return;
-    show.markdown("**Done**");
+    if (!(await ask({ type: "boolean", label: `Mirror into ${target}?` }))) return;
+    show({ markdown: "**Done**" });
   },
 });
 ```
+
+The SDK is seven functions, each taking one options object: `defineScript`, `ask`, `show`, `window`, `tray`, `hotkey` and `notify`. `params` and `ask` share the same plain field objects (`{ type, label, default, options, … }`), typed from what you write. A window shows a React view (`window({ view: "./timer.tsx", state, api })`; the view uses `useScript()` from `@yenae/script/view`), and the app ships React, its theme and shadcn-style components, so a package with a view installs nothing. The app's shell serves windows from disk through its own `yenae` scheme and passes messages over the engine's stdin and stdout: no extra ports. Scripts written for the older API (field builders, `ask.text`, `show.table`, `page`, `actions`) are flagged in the app, which offers to have your agent update them (`AGENTS.md` has the mapping).
 
 A file without `defineScript` runs top to bottom with no form. The app groups scripts by package: put scripts that belong together in one package. The app writes the full API into `AGENTS.md` in your scripts folder (source: `packages/engine/src/workspace.ts`).
 
@@ -47,11 +49,11 @@ A file without `defineScript` runs top to bottom with no form. The app groups sc
 
 | Path | What |
 | --- | --- |
-| `packages/sdk` | `yenae-script`, the API scripts import. No dependencies. |
+| `packages/sdk` | `@yenae/script`, the API scripts import (no dependencies), and `@yenae/script/view` for windows. |
 | `packages/engine` | Bun process: finds scripts, runs them, history (SQLite), schedules, HTTP API, MCP. |
-| `apps/desktop` | Tauri 2 shell (tray, hotkey, autostart) and the React UI. |
+| `apps/desktop` | Tauri 2 shell (tray, hotkey, autostart, scripts' windows in `src-tauri/src/script_ui.rs`) and the React UI. |
 | `examples/workspace` | Example packages, including the Chrome extension updater. |
-| `scripts/prepare.ts` | Builds the engine and downloads the pinned Bun that the app ships. |
+| `scripts/prepare.ts` | Builds the engine and the script windows' runtime, and downloads the pinned Bun that the app ships. |
 
 How it fits together: the Tauri app starts the bundled Bun with the engine and talks to it over `127.0.0.1` with a token. The engine starts each run as `bun runner.js run <script>` in the package folder. Prompts and results go over Bun's IPC channel, so `console.log` stays plain output. To read a script's form, the engine imports it in "describe" mode, which never calls `run`.
 
