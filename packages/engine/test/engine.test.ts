@@ -21,7 +21,7 @@ beforeAll(async () => {
       body: `import { defineScript, ask, show } from "@yenae/script";
 export default defineScript({
   name: "Ask", icon: "message", params: { n: { type: "number", default: 2 } },
-  async run({ n }) {
+  async run({ params: { n } }) {
     console.log("n is", n);
     const ok = await ask({ type: "boolean", label: "Go?" });
     show(ok ? "went" : "stayed");
@@ -212,7 +212,7 @@ test("startup scripts run once after the computer starts, not after an app resta
 
 test("a secret value reaches the script but is never kept in its history", async () => {
   writePackage(join(dir, "ws"), "k", [
-    { exportAs: "default", file: "key.ts", body: `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "Key", params: { key: { type: "secret" } }, run({ key }) { return "got " + key.length; } });` },
+    { exportAs: "default", file: "key.ts", body: `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "Key", params: { key: { type: "secret" } }, run({ params }) { return "got " + params.key.length; } });` },
   ]);
   await engine.rescan();
   const run = engine.run("k", { key: "hunter22" }, "manual");
@@ -337,11 +337,12 @@ test("a script opens a window: its view is built, state and api calls flow, and 
       exportAs: "default",
       file: "win.ts",
       body: `import { defineScript, window } from "@yenae/script";
+import { Counter } from "./counter";
 export default defineScript({
   name: "Win", icon: "timer",
   async run() {
     let count = 0;
-    const win = await window({ view: "./counter.tsx", size: [200, 100], onTop: true, state: { count }, api: { add: (n: number) => { count += n; win.set({ state: { count } }); return count; } } });
+    const win = await window({ view: Counter, size: [200, 100], onTop: true, state: { count }, api: { add: (n: number) => { count += n; win.set({ state: { count } }); return count; } } });
     win.on("ping", (d) => console.log("ping", d));
     await win.closed;
     console.log("closed at", count);
@@ -351,7 +352,7 @@ export default defineScript({
   ]);
   writeFileSync(
     join(ws, "win/src/scripts/counter.tsx"),
-    `import { useScript, Button } from "@yenae/script/view";\nexport default function C() { const { state, api } = useScript<{ count: number }>(); return <Button className="text-xl" onClick={() => api.add(1)}>{state.count}</Button>; }\n`,
+    `import { useScript, Button } from "@yenae/script/view";\nexport function Counter() { const { state, api } = useScript<{ count: number }>(); return <Button className="text-xl" onClick={() => api.add(1)}>{state.count}</Button>; }\n`,
   );
   await engine.rescan();
   // A stand-in for the app's shell: records what the engine asks of it and answers.
@@ -374,6 +375,10 @@ export default defineScript({
     const fs = require("node:fs");
     expect(fs.readFileSync(join(open.dir, open.entry), "utf8")).toContain("importmap");
     expect(fs.readFileSync(join(open.dir, "_theme.css"), "utf8")).toContain("text-xl");
+    // The app lists the run's window, and can bring it forward.
+    expect((engine.runs.live.get(run.id) as any).windows).toEqual([{ label: open.label, title: "Win" }]);
+    engine.ui.show(open.label);
+    expect(sent.some((m) => m.op === "window.focus" && m.label === open.label)).toBe(true);
     // The view calls the script's api: the reply and the new state come back.
     engine.ui.fromShell({ t: "view", label: open.label, msg: { kind: "call", id: 1, name: "add", data: 2 } });
     expect(await until(() => sent.some((m) => m.op === "window.send" && m.msg.kind === "reply"))).toBe(true);
@@ -388,6 +393,9 @@ export default defineScript({
     const out = engine.store.getRun(run.id)!.events.filter((e) => e.t === "out").map((e: any) => e.text).join("");
     expect(out).toContain("ping pong");
     expect(out).toContain("closed at 2");
+    const notes = engine.store.getRun(run.id)!.events.filter((e) => e.t === "sys").map((e: any) => e.text);
+    expect(notes).toContain("Opened the window “Win”.");
+    expect(notes).toContain("The window “Win” was closed.");
     expect(engine.ui.labels(run.id)).toEqual([]);
   } finally {
     engine.ui.attach(undefined as any);

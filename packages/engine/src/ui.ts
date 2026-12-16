@@ -42,6 +42,10 @@ interface Item {
   id: string;
   kind: "window" | "tray" | "hotkey";
   state?: unknown;
+  /** How the run's output names it: "the window “Timer”", "the hotkey Ctrl+Alt+P". */
+  name?: string;
+  /** A window's title. */
+  title?: string;
 }
 
 export interface UiDeps {
@@ -51,6 +55,10 @@ export interface UiDeps {
   script(run: string): { pkgDir: string; name: string; icon?: string } | undefined;
   /** The runtime folder (React and the view helpers). */
   runtime(): Promise<string>;
+  /** A line in the run's output, so its history shows what it opened and when it closed. */
+  note?(run: string, text: string): void;
+  /** A run's windows changed (the app lists them). */
+  windowsChanged?(run: string, windows: { label: string; title: string }[]): void;
 }
 
 export const NO_SHELL = "Windows, tray icons and hotkeys need the Yenae Script app (this engine runs without it).";
@@ -87,6 +95,7 @@ export class Ui {
     const send = this.shell;
     if (cmd.op === "notify") {
       if (send) send({ op: "notify", title: String(cmd.title), body: cmd.body === undefined ? undefined : String(cmd.body) });
+      this.deps.note?.(run, `Notified: ${cmd.title}${cmd.body ? ` · ${cmd.body}` : ""}`);
       return null;
     }
     if (!send) throw new Error(NO_SHELL);
@@ -96,29 +105,36 @@ export class Ui {
       case "window.open": {
         const s = this.deps.script(run);
         if (!s) throw new Error("This run has ended.");
-        const { view, html, url, state, theme, ...options } = cmd.options;
+        const { view, viewExport, html, url, state, theme, ...options } = cmd.options;
         const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
         const base = { label, run, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
-        this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null });
+        const name = `the window “${base.options.title}”`;
+        this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null, name, title: base.options.title });
         try {
           if (url) {
             if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
             await this.request({ op: "window.open", req: 0, ...base, url });
           } else {
             const runtime = await this.deps.runtime();
-            const built = await buildView(view ?? html!, s.pkgDir, runtime);
+            const built = await buildView(view ?? html!, s.pkgDir, runtime, viewExport);
             await this.request({ op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime });
           }
         } catch (e) {
           this.items.delete(label);
           throw e;
         }
+        this.deps.note?.(run, `Opened ${name}.`);
+        this.changed(run);
         return null;
       }
       case "window.set": {
         if (!item) return null;
         const { state, ...options } = cmd.options;
         if (Object.keys(options).length) send({ op: "window.set", label, options });
+        if (options.title !== undefined && options.title !== item.title) {
+          item.title = options.title;
+          this.changed(run);
+        }
         if (state !== undefined) {
           item.state = state;
           send({ op: "window.send", label, msg: { kind: "state", state } });
@@ -137,20 +153,23 @@ export class Ui {
       case "window.close":
         if (item) {
           this.items.delete(label);
+          this.deps.note?.(run, `Closed ${item.name}.`);
           send({ op: "window.close", label });
+          this.changed(run);
         }
         return null;
       case "tray.open": {
         const s = this.deps.script(run);
         if (!s) throw new Error("This run has ended.");
         const icon = this.icon(cmd.options.icon ?? { name: s.icon && (ICONS as readonly string[]).includes(s.icon) ? s.icon : "zap" });
-        this.items.set(label, { run, id: cmd.id, kind: "tray" });
+        this.items.set(label, { run, id: cmd.id, kind: "tray", name: "its tray icon" });
         try {
           await this.request({ op: "tray.open", req: 0, label, run, icon, tooltip: cmd.options.tooltip ?? s.name, menu: cmd.options.menu });
         } catch (e) {
           this.items.delete(label);
           throw e;
         }
+        this.deps.note?.(run, "Added its tray icon.");
         return null;
       }
       case "tray.set":
@@ -159,22 +178,25 @@ export class Ui {
       case "tray.close":
         if (item) {
           this.items.delete(label);
+          this.deps.note?.(run, "Removed its tray icon.");
           send({ op: "tray.close", label });
         }
         return null;
       case "hotkey.open": {
-        this.items.set(label, { run, id: cmd.id, kind: "hotkey" });
+        this.items.set(label, { run, id: cmd.id, kind: "hotkey", name: `the hotkey ${cmd.keys}` });
         try {
           await this.request({ op: "hotkey.open", req: 0, label, run, keys: String(cmd.keys) });
         } catch (e) {
           this.items.delete(label);
           throw e;
         }
+        this.deps.note?.(run, `Listening for ${cmd.keys}.`);
         return null;
       }
       case "hotkey.close":
         if (item) {
           this.items.delete(label);
+          this.deps.note?.(run, `Stopped listening for ${item.name?.replace("the hotkey ", "")}.`);
           send({ op: "hotkey.close", label });
         }
         return null;
@@ -196,6 +218,8 @@ export class Ui {
     const to = (e: UiEvent) => this.deps.toRun(item.run, e);
     if (msg.t === "closed") {
       this.items.delete(msg.label);
+      this.changed(item.run);
+      this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed.`);
       to({ id: item.id, kind: "closed" });
     } else if (msg.t === "view") {
       const m = msg.msg;
@@ -218,6 +242,22 @@ export class Ui {
       had = true;
     }
     if (had) this.shell?.({ op: "cleanup", run });
+  }
+
+  /** A run's open windows, as the app lists them. */
+  windows(run: string) {
+    return [...this.items].filter(([, i]) => i.run === run && i.kind === "window").map(([label, i]) => ({ label, title: i.title ?? "Window" }));
+  }
+
+  /** The person picked a script's window in the app: bring it forward (shown if it was hidden). */
+  show(label: string) {
+    const item = this.items.get(label);
+    if (!item || item.kind !== "window") throw new Error("That window is closed.");
+    this.shell?.({ op: "window.focus", label });
+  }
+
+  private changed(run: string) {
+    this.deps.windowsChanged?.(run, this.windows(run));
   }
 
   /** What the shell shows of a run (for tests and the app's state). */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
+import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
 import { isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -514,7 +514,18 @@ export function Panel({
                   Stop
                 </button>
               </div>
-            ) : (
+            ) : null}
+            {live?.windows?.length ? (
+              <div className="row wrap run-windows" aria-label="Its windows">
+                <span className="muted small">{live.windows.length === 1 ? "Its window:" : "Its windows:"}</span>
+                {live.windows.map((w) => (
+                  <button key={w.label} className="small-btn" title="Bring it forward" onClick={() => api.showWindow(w.label).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
+                    <AppWindow size={14} aria-hidden /> {w.title}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {live ? null : (
               <>
                 {prefilled && (
                   <p className="muted small prefill">

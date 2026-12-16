@@ -12,7 +12,7 @@ const script = defineScript({
     dry: z.boolean().default(false),
     note: z.string().optional(),
   }),
-  run: ({ folder, days, key, format, dry, note }) => `${folder} ${days} ${key.length} ${format} ${dry} ${note ?? "-"}`,
+  run: ({ params: { folder, days, key, format, dry, note } }) => `${folder} ${days} ${key.length} ${format} ${dry} ${note ?? "-"}`,
 });
 
 test("a Zod schema becomes the app's form fields", () => {
@@ -30,4 +30,11 @@ test("values go through the schema: defaults filled, bad ones explained", async 
   const values = coerceParams(script.meta.params, { key: "abc", days: "7" });
   expect(await script.run(values)).toBe("/tmp 7 3 webp false -");
   expect(() => script.run(coerceParams(script.meta.params, { key: "abc", days: "0" }))).toThrow("days: Too small: expected number to be >=1");
+});
+
+test("reading a value straight off run's argument (the old run({ name })) says how to update", async () => {
+  const old = defineScript({ name: "Old", params: { name: { default: "x" } }, run: (c: any) => c.name });
+  expect(() => old.run({ name: "x" })).toThrow(/old Yenae Script API.*run\(\{ params \}\)/s);
+  const ok = defineScript({ name: "New", params: { name: { default: "x" } }, run: ({ params }) => params.name });
+  expect(await ok.run({ name: "y" })).toBe("y");
 });

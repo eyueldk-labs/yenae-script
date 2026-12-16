@@ -689,3 +689,7 @@ code.block { display: block; padding: 6px 8px; background: var(--code); border-r
 .switch:focus-visible .switch-knob { outline: 2px solid var(--ring, var(--brand)); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .switch-knob, .switch-knob::after { transition: none; } }
 .switch:hover, .switch:active { background: none; }
+
+/* A running script's windows: one button each brings it forward (even a hidden one). */
+.run-windows { gap: 6px; align-items: center; margin-top: 8px; }
+.run-windows button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

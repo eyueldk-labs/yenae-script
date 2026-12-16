@@ -10,7 +10,7 @@ export default defineScript({
     target: { type: "folder", label: "Extension folder" },
   },
   schedule: { every: "10m" },
-  async run({ zipUrl, target }) {
+  async run({ params: { zipUrl, target } }) {
     console.log(`Downloading ${zipUrl}`);
     const res = await fetch(zipUrl);
     if (!res.ok) throw new Error(`Download failed: ${res.status} ${res.statusText}`);
