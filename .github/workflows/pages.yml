@@ -18,8 +18,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Where the deploy runs: RelayRunner's runner order (auto routing, a 2-CPU Linux job).
+  relay-deploy:
+    # RelayRunner's gateway claims this job: give it a token that can do nothing.
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   deploy:
-    runs-on: ubuntu-latest
+    needs: relay-deploy
+    runs-on: ${{ needs.relay-deploy.outputs.runner }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
