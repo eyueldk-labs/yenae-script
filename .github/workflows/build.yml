@@ -6,7 +6,18 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Where the Linux leg runs: RelayRunner's runner order (auto routing, a 2-CPU Linux job).
+  relay-build:
+    # RelayRunner's gateway claims this job: give it a token that can do nothing.
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   build:
+    needs: relay-build
     strategy:
       fail-fast: false
       matrix:
@@ -15,7 +26,8 @@ jobs:
             target: x86_64-pc-windows-msvc
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-    runs-on: ${{ matrix.os }}
+    # Windows stays on GitHub's runner: RelayRunner has no Windows provider in this workspace's order yet.
+    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-build.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
