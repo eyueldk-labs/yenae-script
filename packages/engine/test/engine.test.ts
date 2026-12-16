@@ -124,16 +124,8 @@ test("state shows each schedule's last run and recent runs", async () => {
   engine.setSchedule("p#hi", "1h", {}, false);
 }, 30_000);
 
-test("the layout is saved, normalized and shown in state", () => {
-  const saved = engine.saveLayout({
-    favourites: ["p#ask"],
-    items: [{ type: "folder", id: "f", name: "Mine", scripts: ["p#hi", "p#ask"] }],
-  });
-  expect(saved.items[0]).toEqual({ type: "folder", id: "f", name: "Mine", scripts: ["p#hi", "p#ask"] });
-  expect(saved.items.slice(1)).toEqual([{ type: "script", id: "q" }]);
-  const st = engine.state();
-  expect(st.layout).toEqual(saved);
-  expect(st.lastRuns["p#ask"]?.script).toBe("p#ask");
+test("state carries each script's last run", () => {
+  expect(engine.state().lastRuns["p#ask"]?.script).toBe("p#ask");
 });
 
 test("busy while a run is live", async () => {
@@ -261,7 +253,7 @@ test("presets are kept per script, named once each", () => {
 
 
 
-test("old layouts are reported, and moves.json carries history, schedule, group and presets to the new ids", async () => {
+test("old layouts are reported, and moves.json carries history, schedule and presets to the new ids", async () => {
   const root = mkdtempSync(join(tmpdir(), "yenae-moves-"));
   const ws = join(root, "ws");
   const data = join(root, "data");
@@ -278,7 +270,6 @@ test("old layouts are reported, and moves.json carries history, schedule, group 
   // What the app remembered under the old id.
   e.store.insertRun({ id: "r1", script: "old/scripts/a.ts", params: {}, source: "manual", status: "ok", exitCode: 0, error: null, startedAt: 1, endedAt: 2 } as any);
   e.store.saveSchedule({ script: "old/scripts/a.ts", every: "1h", params: {}, enabled: false, nextRun: null, lastRunId: null });
-  e.store.setValue((e as any).layoutKey, { favourites: [], items: [{ type: "folder", id: "g", name: "Daily", scripts: ["old/scripts/a.ts"] }] });
   writeFileSync(join(data, "presets.json"), JSON.stringify({ "old/scripts/a.ts": [{ name: "P", values: {} }] }));
   e.stop();
 
@@ -295,7 +286,6 @@ test("old layouts are reported, and moves.json carries history, schedule, group 
   expect(st.scripts.map((s) => s.id)).toEqual(["tools#a"]);
   expect(e2.store.listRuns("tools#a", 10).map((r) => r.id)).toEqual(["r1"]);
   expect(st.schedules.map((s) => s.script)).toEqual(["tools#a"]);
-  expect(st.layout.items).toEqual([{ type: "folder", id: "g", name: "Daily", scripts: ["tools#a"] }]);
   expect(Object.keys(st.presets)).toEqual(["tools#a"]);
   expect(st.moved).toEqual({ "old/scripts/a.ts": "tools#a" });
   expect(require("node:fs").existsSync(join(ws, ".yenae/moves.json"))).toBe(false);

@@ -55,6 +55,8 @@ export class Store {
         path TEXT PRIMARY KEY, stamp TEXT NOT NULL, meta TEXT
       );
     `);
+    // Scripts are grouped by package now: the hand-made groups and order of older versions go.
+    this.db.run("DELETE FROM kv WHERE key LIKE 'layout:%'");
     // Runs that were live when the app last quit can't be resumed.
     this.db.run(
       "UPDATE runs SET status = 'stopped', ended_at = started_at, error = 'App closed during run' WHERE status IN ('running','waiting')",

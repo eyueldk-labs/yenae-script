@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
 import { isTauri } from "./api";
-import type { Api, Layout, LayoutItem, RunDetail, RunSummary, Script, State } from "./api";
-import { folderWith, toggleInFolder } from "./layoutOps";
+import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
@@ -31,8 +30,6 @@ export function Panel({
   runs,
   setRuns,
   opening,
-  layout,
-  onLayout,
   wide,
   onWide,
   onClose,
@@ -45,8 +42,6 @@ export function Panel({
   runs: Record<string, RunDetail>;
   setRuns: React.Dispatch<React.SetStateAction<Record<string, RunDetail>>>;
   opening: Opening;
-  layout: Layout;
-  onLayout: (l: Layout) => void;
   wide: boolean;
   onWide: () => void;
   onClose: () => void;
@@ -219,12 +214,6 @@ export function Panel({
 
   const menuItems: MenuEntry[] = [
     { label: "Edit…", onSelect: () => onEdit() },
-    "separator",
-    { heading: "In groups" },
-    ...layout.items
-      .filter((i): i is Extract<LayoutItem, { type: "folder" }> => i.type === "folder")
-      .map((f) => ({ label: f.name, checked: f.scripts.includes(script.id), onSelect: () => onLayout(toggleInFolder(layout, script.id, f.id)) })),
-    { label: "New group…", onSelect: () => onLayout(folderWith(layout, script.id).layout) },
     "separator",
     { label: "Show in folder", onSelect: () => api.reveal(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
     { heading: "For developers" },

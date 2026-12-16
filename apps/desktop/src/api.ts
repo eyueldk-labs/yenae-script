@@ -48,12 +48,6 @@ export interface Schedule {
   last: RunSummary | null;
 }
 
-export type LayoutItem = { type: "script"; id: string } | { type: "folder"; id: string; name: string; scripts: string[] };
-export interface Layout {
-  favourites: string[];
-  items: LayoutItem[];
-}
-
 export type RunStatus = "running" | "waiting" | "ok" | "failed" | "stopped";
 
 export interface RunSummary {
@@ -101,7 +95,6 @@ export interface State {
   recent: RunSummary[];
   /** The newest run of each script, by script id. */
   lastRuns: Record<string, RunSummary>;
-  layout: Layout;
   harnesses: Harness[];
   /** Scripts that run when the computer starts. */
   startup: string[];
@@ -196,7 +189,6 @@ export class Api {
   answer = (run: string, id: number, value: unknown) => this.req("/api/run/answer", { run, id, value });
   schedule = (script: string, every: string, params: Record<string, unknown>, enabled: boolean) =>
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });
-  saveLayout = (layout: Layout) => this.req<Layout>("/api/layout", { layout });
   settings = (workspace: string) => this.req<State>("/api/settings", { workspace });
   /** Sends a message to the app's chat (the agent, with the app's tools); continues `conversation`. */
   chat = (harness: string, message: string, conversation?: string) =>
