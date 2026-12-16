@@ -101,6 +101,12 @@ export default defineScript({
 - Ask while running: \`ask.text\`, \`ask.select\`, \`ask.confirm\`, \`ask.file\`, \`ask.folder\`.
 - Show results: \`show.text\`, \`show.markdown\`, \`show.table(rows)\`.
 - Keep all work inside \`run\`. The app imports the file to read its params, so top-level code runs then too.
+- Make scripts work on Windows and Linux (macOS later) when you can. Prefer Bun/Node APIs
+  (\`node:fs\`, \`fetch\`, \`Bun.spawn\` with an argument array) over shell commands; build paths
+  with \`path.join\` and \`os.homedir()\`/\`os.tmpdir()\`, never hardcoded \`C:\\…\` or \`/home/…\`.
+  Avoid tools that only one system has (PowerShell, bash, \`open\`, \`xdg-open\`). If something truly
+  differs, branch on \`process.platform\`, and if a script can only work on one system, say so in
+  its description.
 
 ## Tools for agents
 
