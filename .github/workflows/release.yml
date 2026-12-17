@@ -3,20 +3,26 @@
 # updates. Everything goes into a draft first and is published at the end, so an app
 # never sees half a release.
 #
-# Runs only when you push a version tag (v0.2.0) or start it by hand from the Actions
-# tab (type the version and, ideally, what's new in plain words), so normal pushes use
-# no Actions minutes.
+# Runs by itself once every check on a new main commit is green (ci, and shell when it
+# ran): the version goes up by one patch and the notes are the commit titles. You can
+# also push a version tag (v0.2.0) or start it by hand from the Actions tab (type the
+# version and, ideally, what's new in plain words).
 #
 # Needs the repository secret TAURI_SIGNING_PRIVATE_KEY (see docs/release.md).
 name: release
 
 on:
+  # A main commit's checks finished; the gate in prepare releases only when all are green.
+  workflow_run:
+    workflows: [ci, shell]
+    types: [completed]
+    branches: [main]
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Version, e.g. 0.2.0 (empty: the one in tauri.conf.json)"
+        description: "Version, e.g. 0.2.0 (empty: the last release plus one patch)"
         required: false
         default: ""
       notes:
@@ -29,9 +35,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Picks the version, writes the notes and opens a draft release for the builds to fill.
+  # Decides whether to release, and which commit.
   # Where the release jobs run: RelayRunner's runner order (auto routing, 2-CPU Linux jobs; Windows legs below excepted).
-  relay-prepare:
+  relay-gate:
     # RelayRunner's gateway claims this job: give it a token that can do nothing.
     permissions: {}
     uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
@@ -40,17 +46,82 @@ jobs:
       arch: x64
       cpus: 2
 
+  gate:
+    needs: relay-gate
+    runs-on: ${{ needs.relay-gate.outputs.runner }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      go: ${{ steps.gate.outputs.go }}
+      sha: ${{ steps.gate.outputs.sha }}
+    steps:
+      # By hand or by tag: always. After a main commit's checks: only when every check on
+      # that exact commit finished green and it isn't released yet. ci and shell each
+      # trigger this, so the one that finishes last does the release.
+      - id: gate
+        name: Gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+        run: |
+          if [ "$EVENT" != "workflow_run" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"; echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+          if [ "$RUN_EVENT" != "push" ]; then echo "Not a push to main: nothing to release."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RUN_SHA&event=push&per_page=100" \
+            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "shell")]')
+          echo "$runs" | jq -r '.[] | "\(.name): \(.status) \(.conclusion)"'
+          if [ "$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')" != 0 ]; then
+            echo "Another check is still running; its finish releases this commit."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$(echo "$runs" | jq '[.[] | select(.conclusion != "success")] | length')" != 0 ]; then
+            echo "::warning::A check on $RUN_SHA isn't green, so it isn't released."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" != "$RUN_SHA" ]; then
+            echo "main has moved on; the newer commit's checks release it."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -n "$last" ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" --jq .sha)" = "$RUN_SHA" ]; then
+            echo "Already released as $last."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # Changes only to CI or docs don't change the app, so they don't make a release.
+          if [ -n "$last" ]; then
+            app=$(gh api "repos/$GITHUB_REPOSITORY/compare/$last...$RUN_SHA" --jq '[.files[].filename | select((startswith(".github/") or startswith("docs/") or startswith("site/") or endswith(".md")) | not)] | length')
+            if [ "$app" = 0 ]; then echo "Only CI or docs changed since $last."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+  # Picks the version, writes the notes and opens a draft release for the builds to fill.
+  relay-prepare:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    permissions: {}
+    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
+    with:
+      os: linux
+      arch: x64
+      cpus: 2
+
   prepare:
-    needs: relay-prepare
+    needs: [gate, relay-prepare]
     runs-on: ${{ needs.relay-prepare.outputs.runner }}
+    timeout-minutes: 10
     permissions:
       contents: write
     outputs:
+      sha: ${{ needs.gate.outputs.sha }}
       version: ${{ steps.v.outputs.version }}
       release_id: ${{ steps.r.outputs.id }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
       - name: Check the signing key is set
         env:
@@ -68,7 +139,11 @@ jobs:
         run: |
           v="$INPUT"
           if [ -z "$v" ] && [[ "$REF" == v* ]]; then v="${REF#v}"; fi
-          if [ -z "$v" ]; then v=$(jq -r .version apps/desktop/src-tauri/tauri.conf.json); fi
+          if [ -z "$v" ]; then
+            last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || echo v0.0.0)
+            IFS=. read -r major minor patch <<< "${last#v}"
+            v="$major.$minor.$((patch + 1))"
+          fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Version $v"
       - name: Notes
@@ -78,8 +153,12 @@ jobs:
           if [ -n "$NOTES" ]; then
             echo "$NOTES" | tr '|' '\n' | sed -e 's/^ *//' -e '/^$/d' -e 's/^[-*] *//' -e 's/^/- /' > notes.md
           else
-            prev=$(git describe --tags --abbrev=0 2>/dev/null || true)
-            git log --no-merges --format='- %s' ${prev:+$prev..HEAD} | head -12 > notes.md
+            # Commit titles since the last release, minus housekeeping nobody using the app needs.
+            prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+            git log --no-merges --format='%s' ${prev:+$prev..HEAD} \
+              | grep -viE '^(chore|ci|build|test|docs|style|refactor)(\(.*\))?!?:|^bump |^merge ' \
+              | sed -E 's/ \(#[0-9]+\)$//; s/^/- /' | head -12 > notes.md || true
+            [ -s notes.md ] || echo "- Small fixes and improvements" > notes.md
           fi
           cat notes.md
       - id: r
@@ -87,6 +166,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
+          SHA: ${{ needs.gate.outputs.sha }}
         run: |
           {
             echo "## What's new"
@@ -103,7 +183,7 @@ jobs:
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$old"
           done
           # Created through the API so its id comes straight back (a draft isn't listed at once).
-          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="v$V" -f target_commitish="$GITHUB_SHA" \
+          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="v$V" -f target_commitish="$SHA" \
             -f name="Yenae Script $V" -F draft=true -F body=@body.md --jq .id)
           if [ -z "$id" ]; then echo "::error::Couldn't create the draft release"; exit 1; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -116,6 +196,7 @@ jobs:
   # Tests run on their own, so a failing test on a new platform still leaves an
   # installer to try; the red job says what broke.
   relay-test:
+    needs: prepare
     permissions: {}
     uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
     with:
@@ -124,7 +205,8 @@ jobs:
       cpus: 2
 
   test:
-    needs: relay-test
+    needs: [prepare, relay-test]
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +215,8 @@ jobs:
     runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-test.outputs.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -141,6 +225,7 @@ jobs:
       - run: bun test
 
   relay-build:
+    needs: prepare
     permissions: {}
     uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
     with:
@@ -150,6 +235,7 @@ jobs:
 
   build:
     needs: [prepare, relay-build]
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +251,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -202,6 +290,7 @@ jobs:
 
   # The small update, the update feeds, fixed-name downloads, then publish.
   relay-publish:
+    needs: prepare
     permissions: {}
     uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
     with:
@@ -211,6 +300,7 @@ jobs:
 
   publish:
     needs: [prepare, build, relay-publish]
+    timeout-minutes: 20
     runs-on: ${{ needs.relay-publish.outputs.runner }}
     permissions:
       contents: write
@@ -219,6 +309,8 @@ jobs:
       V: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
