@@ -1,0 +1,46 @@
+# Dependabot version updates. Security updates are separate and not delayed by the cooldown.
+# Weekly, minor and patch grouped (majors open their own PRs), 7-day cooldown, a low PR limit to keep CI cost down.
+version: 2
+updates:
+- package-ecosystem: npm
+  directories:
+  - /
+  - /apps/desktop
+  - /examples/workspace/chrome-tools
+  - /examples/workspace/demo
+  - /packages/engine
+  - /packages/sdk
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+  open-pull-requests-limit: 5
+  groups:
+    minor-and-patch:
+      update-types:
+      - minor
+      - patch
+- package-ecosystem: cargo
+  directory: /apps/desktop/src-tauri
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+  open-pull-requests-limit: 5
+  groups:
+    minor-and-patch:
+      update-types:
+      - minor
+      - patch
+- package-ecosystem: github-actions
+  directory: /
+  schedule:
+    interval: weekly
+  cooldown:
+    default-days: 7
+  open-pull-requests-limit: 5
+  groups:
+    minor-and-patch:
+      update-types:
+      - minor
+      - patch
