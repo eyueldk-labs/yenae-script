@@ -1,10 +1,11 @@
 # Releases
 
-The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml). It runs only when you ask, so normal pushes use no Actions minutes.
+The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml). It runs only when you ask. The Windows legs run on GitHub's own Windows runner, which uses the account's included Actions minutes now that the code is private.
 
 ## One-time setup
 
-1. **Make the repository public.** Installed apps check `https://github.com/eyueldk-labs/yenae-script/releases/latest/download/latest.json` for new versions, which only works for a public repository.
+1. **Where releases live.** The code repository is private. Releases go to the public repository `eyueldk-labs/yenae-script`, which holds no code, only releases (`RELEASES_REPO` in the workflow). Installed apps check `https://github.com/eyueldk-labs/yenae-script/releases/latest/download/latest.json` (and `bundle.json`) there, and the download page links there. Keep that repository public and keep its name: renaming or deleting it cuts every installed app off from updates.
+   - **Release token.** Make a fine-grained personal access token (GitHub → Settings → Developer settings → Fine-grained tokens) with access to only that public repository and **Contents: Read and write**. Save it in the code repository as the Actions secret `RELEASES_TOKEN`. When it expires, releases fail at the first step with a message saying so; make a new one and replace the secret.
 2. **Add the signing key.** Settings → Secrets and variables → Actions → New repository secret, named `TAURI_SIGNING_PRIVATE_KEY`, holding the private key (it has no password). Keep a copy somewhere safe: installed apps only accept updates signed with this key, so losing it means everyone reinstalls by hand. The matching public key is `plugins.updater.pubkey` in `apps/desktop/src-tauri/tauri.conf.json`. To make a new pair: `bun x tauri signer generate --ci -p "" -w yenae-updater.key` (then update the pubkey and the secret).
 
 ## Make a release
@@ -16,7 +17,7 @@ Each release needs a higher version than the last. The notes show in the app onc
 
 The workflow:
 
-1. **prepare** opens a draft release `v<version>` with the notes.
+1. **prepare** opens a draft release `v<version>` with the notes, in the public releases repository.
 2. **test** runs typecheck and `bun test` on Linux and Windows (it doesn't block the builds; a red test says what broke).
 3. **build** makes the Windows `.exe` setup and the Linux `.AppImage` and `.deb`, signed for the updater, into the draft.
 4. **publish** builds the small update (engine + interface, `yenae-bundle-<version>.zip`, about 230 KB), signs it, writes `bundle.json`, adds fixed-name copies of the installers, and publishes the release. Nothing is visible to installed apps until this last step.

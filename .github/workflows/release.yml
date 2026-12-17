@@ -7,7 +7,10 @@
 # tab (type the version and, ideally, what's new in plain words), so normal pushes use
 # no Actions minutes.
 #
-# Needs the repository secret TAURI_SIGNING_PRIVATE_KEY (see docs/release.md).
+# The code is private, so releases go to a separate public repository (RELEASES_REPO
+# below) that installed apps and the download page read from.
+#
+# Needs the repository secrets TAURI_SIGNING_PRIVATE_KEY and RELEASES_TOKEN (see docs/release.md).
 name: release
 
 on:
@@ -27,6 +30,14 @@ on:
 concurrency:
   group: release
   cancel-in-progress: false
+
+env:
+  # The public repository that holds the releases. Installed apps check its newest release.
+  # Change all three together. GH_REPO points every gh command at it.
+  RELEASES_OWNER: eyueldk-labs
+  RELEASES_NAME: yenae-script
+  RELEASES_REPO: eyueldk-labs/yenae-script
+  GH_REPO: eyueldk-labs/yenae-script
 
 jobs:
   # Picks the version, writes the notes and opens a draft release for the builds to fill.
@@ -52,12 +63,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Check the signing key is set
+      - name: Check the secrets are set
         env:
           KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           if [ -z "$KEY" ]; then
             echo "::error::Add the TAURI_SIGNING_PRIVATE_KEY repository secret first (docs/release.md)."
+            exit 1
+          fi
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Add the RELEASES_TOKEN repository secret first (docs/release.md)."
             exit 1
           fi
       - id: v
@@ -85,7 +101,7 @@ jobs:
       - id: r
         name: Draft release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           V: ${{ steps.v.outputs.version }}
         run: |
           {
@@ -99,11 +115,12 @@ jobs:
             echo "Already installed? The app updates itself."
           } > body.md
           # A draft left by an earlier, failed run of this version goes first.
-          for old in $(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" --jq ".[] | select(.draft and .tag_name == \"v$V\") | .id"); do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$old"
+          for old in $(gh api "repos/$RELEASES_REPO/releases?per_page=50" --jq ".[] | select(.draft and .tag_name == \"v$V\") | .id"); do
+            gh api -X DELETE "repos/$RELEASES_REPO/releases/$old"
           done
           # Created through the API so its id comes straight back (a draft isn't listed at once).
-          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" -f tag_name="v$V" -f target_commitish="$GITHUB_SHA" \
+          # The tag lives in the releases repository, on its default branch (it has no code).
+          id=$(gh api -X POST "repos/$RELEASES_REPO/releases" -f tag_name="v$V" \
             -f name="Yenae Script $V" -F draft=true -F body=@body.md --jq .id)
           if [ -z "$id" ]; then echo "::error::Couldn't create the draft release"; exit 1; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -189,7 +206,8 @@ jobs:
       - run: bun scripts/prepare.ts --target ${{ matrix.target }}
       - uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Uploads into the releases repository's draft.
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           # Signs the update files; installed apps only accept updates signed with this key.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
@@ -197,6 +215,8 @@ jobs:
           projectPath: apps/desktop
           tauriScript: bun x tauri
           args: --target ${{ matrix.target }}
+          owner: ${{ env.RELEASES_OWNER }}
+          repo: ${{ env.RELEASES_NAME }}
           releaseId: ${{ needs.prepare.outputs.release_id }}
           includeUpdaterJson: true
 
@@ -215,7 +235,7 @@ jobs:
     permissions:
       contents: write
     env:
-      GH_TOKEN: ${{ github.token }}
+      GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
       V: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -238,7 +258,7 @@ jobs:
         run: |
           zip="out/yenae-bundle-$V.zip"
           (cd apps/desktop && bun x tauri signer sign "../../$zip")
-          bun scripts/bundle-feed.ts "$V" "$zip" "https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/yenae-bundle-$V.zip" notes.md out/bundle.json
+          bun scripts/bundle-feed.ts "$V" "$zip" "https://github.com/$RELEASES_REPO/releases/download/v$V/yenae-bundle-$V.zip" notes.md out/bundle.json
       - name: Plain-words notes in latest.json (the full update's "What's new")
         run: |
           gh release download "v$V" --pattern latest.json --dir out
