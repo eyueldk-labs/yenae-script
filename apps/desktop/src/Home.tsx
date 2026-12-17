@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Clock, Ellipsis } from "lucide-react";
 import type { Api, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
 import { Glyph, hueOf } from "./icons";
@@ -134,11 +134,9 @@ export function Home({
         >
           <span className="card-top">
             <span className={`tile-icon hue-${hueOf(s.id)}`}>
-              <Glyph script={s} size={19} />
+              <Glyph script={s} size={17} />
             </span>
-          </span>
-          <span className="card-name">
-            {s.name}
+            <span className="card-name">{s.name}</span>
           </span>
           <span className="card-sub">{[meta, s.description ?? asksFor(s)].filter(Boolean).join(" · ")}</span>
           <CardFoot
@@ -196,6 +194,7 @@ export function Home({
 
   // ---- views ----
   const noScripts = state.scripts.length === 0;
+  const cols = useColumns(root);
 
   return (
     <div ref={root} className="home">
@@ -221,14 +220,24 @@ export function Home({
           )}
         </section>
       ) : (
-        packages.map((p) => (
-          <section key={p.id} aria-label={p.name}>
-            <h2 className="sec">{p.name}</h2>
-            <div className="tiles" data-tiles>
-              {p.scripts.map((s) => scriptTile(s.id, p.id))}
-            </div>
-          </section>
-        ))
+        // Packages share one grid: each takes as many columns as it has scripts (up to a full
+        // row), so packages with one or two scripts sit side by side instead of a row each.
+        <div className="packs" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
+          {packages.map((p) => {
+            const span = Math.min(p.scripts.length, cols);
+            return (
+              <section key={p.id} className="pack" aria-label={p.name} style={{ gridColumn: `span ${span}` }}>
+                <h2 className="pack-name">
+                  <span className="pack-title">{p.name}</span>
+                  {p.scripts.length > 1 && <span className="pack-count">{p.scripts.length}</span>}
+                </h2>
+                <div className="tiles" data-tiles style={{ gridTemplateColumns: `repeat(${span}, minmax(0, 1fr))` }}>
+                  {p.scripts.map((s) => scriptTile(s.id, p.id))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       )}
 
       {menu && (
@@ -242,6 +251,27 @@ export function Home({
       )}
     </div>
   );
+}
+
+/** How many card columns fit in the catalog's width (the same sum CSS auto-fill would do). */
+function useColumns(root: React.RefObject<HTMLDivElement | null>) {
+  const [cols, setCols] = useState(3);
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const measure = () => {
+      const css = getComputedStyle(el);
+      const width = el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      const min = parseFloat(css.getPropertyValue("--card-min")) || 220;
+      const gap = parseFloat(css.getPropertyValue("--card-gap")) || 14;
+      setCols(Math.max(1, Math.floor((width + gap) / (min + gap))));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [root]);
+  return cols;
 }
 
 /** One input as a chip: its label and the value it will run with ("Times 2", "Folder ext2"), or "not set". */
