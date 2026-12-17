@@ -1,6 +1,6 @@
 # Releases
 
-The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml). It runs only when you ask, so normal pushes use no Actions minutes.
+The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.yml). It releases every main commit whose checks all pass, so merged work reaches installed apps on its own.
 
 ## One-time setup
 
@@ -9,17 +9,19 @@ The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.y
 
 ## Make a release
 
-- **From GitHub:** Actions → release → Run workflow. Type the new version (e.g. `0.2.0`) and what's new in plain words, lines separated by `|` (e.g. `Faster start | Clearer error messages`). Left empty, the notes are the commit titles since the last release.
+- **By itself (the usual way):** once every check on a new main commit is green (`ci`, and `shell` when it ran), the release workflow starts on that exact commit. The version is the last release plus one patch (0.7.1 → 0.7.2) and the notes are the commit titles since then, leaving out housekeeping (`chore:`, `ci:`, `docs:` and the like). A red check, a commit that main has already moved past, a commit already released, or changes only to CI or docs (`.github/`, `docs/`, `site/`, `*.md`) are skipped. Docs-only changes don't run the checks, so they don't release.
+- **From GitHub, for a bigger version or hand-written notes:** Actions → release → Run workflow. Type the new version (e.g. `0.8.0`) and what's new in plain words, lines separated by `|` (e.g. `Faster start | Clearer error messages`). Left empty, the version is the last plus one patch and the notes are the commit titles.
 - **With a tag:** `git tag v0.2.0` then `git push origin v0.2.0` (notes from commit titles).
 
 Each release needs a higher version than the last. The notes show in the app once, as "Updated to 0.2.0 · What's new", so write them for the people using it.
 
 The workflow:
 
-1. **prepare** opens a draft release `v<version>` with the notes.
-2. **test** runs typecheck and `bun test` on Linux and Windows (it doesn't block the builds; a red test says what broke).
-3. **build** makes the Windows `.exe` setup and the Linux `.AppImage` and `.deb`, signed for the updater, into the draft.
-4. **publish** builds the small update (engine + interface, `yenae-bundle-<version>.zip`, about 230 KB), signs it, writes `bundle.json`, adds fixed-name copies of the installers, and publishes the release. Nothing is visible to installed apps until this last step.
+1. **gate** decides whether to release and which commit (always yes when started by hand or by tag).
+2. **prepare** opens a draft release `v<version>` with the notes.
+3. **test** runs typecheck and `bun test` on Linux and Windows (it doesn't block the builds; a red test says what broke).
+4. **build** makes the Windows `.exe` setup and the Linux `.AppImage` and `.deb`, signed for the updater, into the draft.
+5. **publish** builds the small update (engine + interface, `yenae-bundle-<version>.zip`, about 230 KB), signs it, writes `bundle.json`, adds fixed-name copies of the installers, and publishes the release. Nothing is visible to installed apps until this last step.
 
 ## Updates
 
