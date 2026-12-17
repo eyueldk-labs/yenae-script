@@ -35,7 +35,7 @@ jobs:
     runs-on: ${{ needs.relay-check.outputs.runner }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4

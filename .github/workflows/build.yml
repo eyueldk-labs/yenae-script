@@ -29,7 +29,7 @@ jobs:
     # Windows stays on GitHub's runner: RelayRunner has no Windows provider in this workspace's order yet.
     runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-build.outputs.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
