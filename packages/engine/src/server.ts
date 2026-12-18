@@ -98,6 +98,9 @@ export function serve(engine: Engine) {
           case "/api/run/stop":
             engine.runs.stop(body.run);
             return json(req, { ok: true });
+          case "/api/run/say":
+            engine.runs.say(String(body.run ?? ""), String(body.message ?? ""));
+            return json(req, { ok: true });
           case "/api/run/answer":
             engine.runs.answer(body.run, body.id, body.value);
             return json(req, { ok: true });

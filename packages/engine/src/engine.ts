@@ -602,7 +602,7 @@ ${text}
 `;
     const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, prompt, session);
     if (prev.some((r) => r.status === "running" || r.status === "waiting")) throw new Error("Wait for the reply before sending the next message.");
-    const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId });
+    const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId }, this.steer(pick, prompt));
     this.runs.whenDone(run.id).then(() => this.rescan());
     return { run: run.id, conversation: conversation ?? runId };
   }
@@ -676,13 +676,28 @@ The person using this app may not be technical. Finish with one or two plain sen
       last && typeof last.params.session === "string" && last.params.agent === agentShort(pick.harness) && Date.now() - last.startedAt < 86_400_000 ? last.params.session : undefined;
     const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
     if (this.store.listRuns(scriptId, 20).some((r) => r.source === "agent" && (r.status === "running" || r.status === "waiting"))) throw new Error("Wait until the current change is done.");
-    const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, instructions.trim() || "Improve this script.", runId);
+    const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, instructions.trim() || "Improve this script.", runId, {}, this.steer(pick, prompt));
     // The agent changed files: pick them up when it's done (an always-on script restarts on them).
     this.runs.whenDone(run.id).then(async () => {
       await this.rescan();
       this.restartAlwaysOn(scriptId);
     });
     return run.id;
+  }
+
+  /**
+   * Continues an agent's work with what the person told it while it worked: its own session
+   * when it has one, else the task again with their messages added.
+   */
+  private steer(pick: AgentPick, prompt: string) {
+    return (session: string | undefined, messages: string[]) => {
+      const said = messages.map((m) => `- ${m}`).join("\n");
+      const text = session
+        ? `The person sent you this while you were working (you were paused to read it):\n${said}\n\nTake it into account and carry on with the task. If you were stopped partway through a step, check where you were first.\n`
+        : `${prompt}\nWhile you were working on this, the person added:\n${said}\n`;
+      const { argv, stdin } = agentCommand(pick, this.settings.workspace, text, session);
+      return { argv, stdin };
+    };
   }
 
   /** The models an agent offers, for the picker. */

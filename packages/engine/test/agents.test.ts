@@ -88,3 +88,14 @@ test("a pick is read from a request, and odd values are dropped", () => {
   expect(parsePick({ harness: "claude", model: "opus; rm -rf /" }).model).toBeUndefined();
   expect(() => parsePick({})).toThrow();
 });
+
+test("Codex and OpenCode continue a session: its id comes from their output, and goes back on the command line", () => {
+  const st: any = {};
+  agent("codex").parse(JSON.stringify({ type: "thread.started", thread_id: "th-9" }), st);
+  expect(st.session).toBe("th-9");
+  expect(agent("codex").args("t", { ...ctx, resume: "th-9" }).slice(-3)).toEqual(["resume", "th-9", "t"]);
+  const oc: any = {};
+  agent("opencode").parse(JSON.stringify({ type: "step_start", sessionID: "ses_1", part: {} }), oc);
+  expect(oc.session).toBe("ses_1");
+  expect(agent("opencode").args("t", { ...ctx, resume: "ses_1" }).join(" ")).toContain("--session ses_1");
+});

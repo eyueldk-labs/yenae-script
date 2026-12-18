@@ -687,10 +687,12 @@ export function Panel({
           onSubmit={async (e) => {
             e.preventDefault();
             const what = change.trim();
-            if (!what || asking || liveAgent || !pick) return;
+            if (!what || asking || !pick) return;
             setAsking(true);
             try {
-              await api.editWith(script.id, pick, what);
+              // While it works, this goes to it straight away (to steer it).
+              if (liveAgent) await api.say(liveAgent.id, what);
+              else await api.editWith(script.id, pick, what);
               setChange("");
               setTab("changes");
             } catch (err: any) {
@@ -704,7 +706,7 @@ export function Panel({
             rows={1}
             value={change}
             aria-label={`Ask ${agent.short} to change this script`}
-            placeholder={liveAgent ? `${agent.short} is working…` : `Ask ${agent.short} to change it…`}
+            placeholder={liveAgent ? `Tell ${agent.short} more while it works…` : `Ask ${agent.short} to change it…`}
             onChange={(e) => {
               setChange(e.target.value);
               e.target.style.height = "auto";
@@ -718,7 +720,7 @@ export function Panel({
             }}
           />
           <AgentPicker api={api} harnesses={state.harnesses} up />
-          {liveAgent ? (
+          {liveAgent && !change.trim() ? (
             <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => api.stop(liveAgent.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
               <Square size={13} fill="currentColor" />
             </button>

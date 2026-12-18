@@ -209,6 +209,7 @@ function formatRun(run: { id: string; script: string; status: string; exitCode: 
   const results: unknown[] = [];
   for (const e of run.events) {
     if (e.t === "out" || e.t === "err" || e.t === "sys") output += e.t === "sys" ? `\n[${e.text}]\n` : e.text;
+    else if (e.t === "you") output += `\n[They said: ${e.text}]\n`;
     else if (e.t === "show") results.push(e.item);
   }
   if (output.length > 20_000) output = "…(earlier output cut)\n" + output.slice(-20_000);

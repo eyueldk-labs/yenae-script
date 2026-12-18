@@ -297,7 +297,7 @@ test.skipIf(process.platform === "win32")("the app chat runs the agent in the sc
   const log = join(bin, "calls.log");
   writeFileSync(
     join(bin, "claude"),
-    `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\ncat > /dev/null\necho '{"type":"system","subtype":"init","session_id":"sess-1"}'\necho '{"type":"assistant","message":{"content":[{"type":"text","text":"Done: 3 scripts."}]}}'\necho '{"type":"result","subtype":"success","is_error":false,"result":"Done: 3 scripts.","session_id":"sess-1"}'\n`,
+    `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\nread -r first\necho '{"type":"system","subtype":"init","session_id":"sess-1"}'\necho '{"type":"assistant","message":{"content":[{"type":"text","text":"Done: 3 scripts."}]}}'\necho '{"type":"result","subtype":"success","is_error":false,"result":"Done: 3 scripts.","session_id":"sess-1"}'\n`,
   );
   require("node:fs").chmodSync(join(bin, "claude"), 0o755);
   const oldPath = process.env.PATH;
@@ -328,6 +328,98 @@ test.skipIf(process.platform === "win32")("the app chat runs the agent in the sc
   } finally {
     process.env.PATH = oldPath;
   }
+}, 30_000);
+
+/** A fake agent on PATH (a shell script), with a log of how it was called. */
+function fakeAgent(name: string, body: string) {
+  const bin = mkdtempSync(join(tmpdir(), `yenae-fake-${name}-`));
+  const log = join(bin, "calls.log");
+  writeFileSync(join(bin, name), `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\n${body}\n`);
+  require("node:fs").chmodSync(join(bin, name), 0o755);
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}:${oldPath}`;
+  return { log, bin, restore: () => (process.env.PATH = oldPath) };
+}
+
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(25);
+  expect(ok()).toBe(true);
+};
+const said = (runId: string) => (engine.runs.get(runId)!.events as any[]).filter((e) => e.t === "show").map((e) => e.item.markdown);
+
+test.skipIf(process.platform === "win32")("a message to Claude while it works goes straight in, without stopping it", async () => {
+  const fake = fakeAgent(
+    "claude",
+    `read -r first
+echo '{"type":"system","subtype":"init","session_id":"s-live"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working on it."}]}}'
+read -r second
+echo "$second" >> ${"${0%/*}"}/second.log
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Got it: blue."}]}}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Got it: blue.","session_id":"s-live"}'
+cat > /dev/null`,
+  );
+  try {
+    const { run } = engine.chat({ harness: "claude" }, "Make a colour picker");
+    await until(() => said(run).includes("Working on it."));
+    engine.runs.say(run, "Make it blue");
+    expect((await engine.runs.whenDone(run)).status).toBe("ok");
+    const second = JSON.parse(await Bun.file(join(fake.bin, "second.log")).text());
+    expect(second).toMatchObject({ type: "user", message: { role: "user", content: "Make it blue" } });
+    expect((await Bun.file(fake.log).text()).trim().split("\n")).toHaveLength(1); // never restarted
+    expect((await Bun.file(fake.log).text())).toContain("--input-format stream-json");
+    const ev = engine.store.getRun(run)!.events as any[];
+    expect(ev.filter((e) => e.t === "you").map((e) => e.text)).toEqual(["Make it blue"]);
+    expect(said(run).at(-1)).toBe("Got it: blue.");
+    // Once it's done, there's nobody to tell.
+    expect(() => engine.runs.say(run, "and green")).toThrow(/already finished/);
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a message to an agent that can't take it live stops it and continues its session with it", async () => {
+  const fake = fakeAgent(
+    "codex",
+    `case "$*" in
+  *" resume th-1 "*)
+    echo '{"type":"thread.started","thread_id":"th-1"}'
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"Carried on with your note."}}'
+    echo '{"type":"turn.completed"}' ;;
+  *)
+    echo '{"type":"thread.started","thread_id":"th-1"}'
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"Starting."}}'
+    exec sleep 30 ;;
+esac`,
+  );
+  try {
+    const { run } = engine.chat({ harness: "codex" }, "Make a timer");
+    await until(() => said(run).includes("Starting."));
+    engine.runs.say(run, "Use minutes, not seconds");
+    const done = await engine.runs.whenDone(run);
+    expect(done.status).toBe("ok");
+    const calls = (await Bun.file(fake.log).text()).trim().split("\n");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toMatch(/ resume th-1 Read \.yenae\/tasks\/task-.*\.md/);
+    const task = calls[1]!.match(/(\.yenae\/tasks\/\S+\.md)/)![1]!;
+    expect(await Bun.file(join(engine.settings.workspace, task)).text()).toContain("- Use minutes, not seconds");
+    expect(said(run).at(-1)).toBe("Carried on with your note.");
+    expect(engine.store.getRun(run)!.params.session).toBe("th-1");
+    expect(engine.store.getRun(run)!.error).toBeNull();
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test("a message while it waits on a question is the answer", async () => {
+  const { AGENTS } = await import("../src/agents");
+  const claude = AGENTS.find((a) => a.id === "claude")!;
+  const run = engine.runs.startAgent("p#ask", claude, [process.execPath, "-e", "await Bun.sleep(3000)"], process.cwd(), undefined, "x");
+  const answer = engine.runs.askFromAgent(run.id, { type: "text", label: "Which folder?" } as any);
+  engine.runs.say(run.id, "Downloads");
+  expect(await answer).toBe("Downloads");
+  engine.runs.stop(run.id);
+  await engine.runs.whenDone(run.id);
 }, 30_000);
 
 test("a script opens a window: its view is built, state and api calls flow, and closing it ends the run", async () => {

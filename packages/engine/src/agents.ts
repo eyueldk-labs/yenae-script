@@ -20,6 +20,11 @@ export interface Agent {
   resumes?: boolean;
   /** Whether the full prompt goes in on stdin (more robust than an argument). */
   stdin?: boolean;
+  /**
+   * Takes more messages while it works (stdin stays open, one JSON message per line), so the
+   * person can steer it without stopping it. Others are stopped and continued instead.
+   */
+  live?: boolean;
   /** Turns one line of the agent's output into run events. */
   parse(line: string, state: ParseState): RunEvent[];
   /** The models it offers; the first time, asked of the agent itself where it can say. */
@@ -182,6 +187,7 @@ const toolStep = (name: string, input: any) => {
 function parseCodex(line: string, st: ParseState): RunEvent[] {
   const d = json(line);
   if (!d) return [];
+  if (d.type === "thread.started" && typeof d.thread_id === "string") st.session = d.thread_id;
   const it = d.item ?? {};
   if (d.type === "item.started" || d.type === "item.completed") {
     if (it.type === "agent_message" && d.type === "item.completed" && it.text?.trim()) {
@@ -207,6 +213,8 @@ function parseCodex(line: string, st: ParseState): RunEvent[] {
 function parseOpenCode(line: string, st: ParseState): RunEvent[] {
   const d = json(line);
   if (!d) return [];
+  const sid = d.sessionID ?? d.part?.sessionID;
+  if (typeof sid === "string") st.session = sid;
   if (d.type === "text") {
     st.buf = (st.buf ?? "") + String(d.part?.text ?? "");
     return [];
@@ -245,6 +253,9 @@ function parseT3(line: string, st: ParseState): RunEvent[] {
   st.lastText = reply;
   return [said(reply)];
 }
+
+/** A message for an agent that takes them while it works (Claude Code's stream-json input). */
+export const userMessage = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "default" }) + "\n";
 
 /** npm installs a .cmd shim on Windows, which only cmd.exe can start. */
 const commandLine = (bin: string, args: string[]) => (/\.(cmd|bat)$/i.test(bin) ? ["cmd.exe", "/d", "/c", bin, ...args] : [bin, ...args]);
@@ -316,12 +327,16 @@ export const AGENTS: Agent[] = [
     short: "Claude",
     bin: "claude",
     stdin: true,
+    live: true,
     resumes: true,
     args: (_task, { mcpConfig, resume, model, effort }) => [
       ...(resume ? ["--resume", resume] : []),
       ...(model ? ["--model", model] : []),
       ...(effort ? ["--effort", effort] : []),
       "-p",
+      // Messages in and out as JSON lines: what the person adds while it works goes straight in.
+      "--input-format",
+      "stream-json",
       "--output-format",
       "stream-json",
       "--verbose",
@@ -348,8 +363,9 @@ export const AGENTS: Agent[] = [
     name: "Codex",
     short: "Codex",
     bin: "codex",
+    resumes: true,
     // `exec` never asks; the sandbox lets it write in the scripts folder only.
-    args: (task, { workspace, model, effort }) => [
+    args: (task, { workspace, resume, model, effort }) => [
       "exec",
       "--json",
       "--sandbox",
@@ -359,6 +375,7 @@ export const AGENTS: Agent[] = [
       workspace,
       ...(model ? ["-m", model] : []),
       ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : []),
+      ...(resume ? ["resume", resume] : []),
       task,
     ],
     parse: parseCodex,
@@ -402,8 +419,9 @@ export const AGENTS: Agent[] = [
     name: "OpenCode",
     short: "OpenCode",
     bin: "opencode",
+    resumes: true,
     // --auto approves its own requests; without it they are refused when nobody can answer.
-    args: (task, { model, effort }) => ["run", "--format", "json", "--auto", ...(model ? ["-m", model] : []), ...(effort ? ["--variant", effort] : []), task],
+    args: (task, { resume, model, effort }) => ["run", "--format", "json", "--auto", ...(resume ? ["--session", resume] : []), ...(model ? ["-m", model] : []), ...(effort ? ["--variant", effort] : []), task],
     parse: parseOpenCode,
     models: openCodeModels,
     efforts: OPENCODE_VARIANTS,

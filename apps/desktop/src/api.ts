@@ -84,7 +84,7 @@ export type ShowItem =
   | { kind: "table"; rows: Record<string, unknown>[] };
 
 export type RunEvent =
-  | { t: "out" | "err" | "sys"; text: string; at: number }
+  | { t: "out" | "err" | "sys" | "you"; text: string; at: number }
   | { t: "show"; item: ShowItem; at: number }
   | { t: "ask"; id: number; request: AskRequest; at: number }
   | { t: "answer"; id: number; value: unknown; at: number };
@@ -200,6 +200,8 @@ export class Api {
   /** Brings a running script's window forward (shows it if it was hidden). */
   showWindow = (label: string) => this.req("/api/window/show", { label });
   answer = (run: string, id: number, value: unknown) => this.req("/api/run/answer", { run, id, value });
+  /** Tells an agent something while it works (to steer it). */
+  say = (run: string, message: string) => this.req("/api/run/say", { run, message });
   schedule = (script: string, every: string, params: Record<string, unknown>, enabled: boolean) =>
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });
   settings = (workspace: string) => this.req<State>("/api/settings", { workspace });

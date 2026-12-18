@@ -5,7 +5,7 @@ import type { ScriptInfo, Project } from "./scan";
 import type { ToEngine } from "./protocol";
 import type { AskRequest } from "@yenae/script";
 import { ensureInstalled } from "./install";
-import { flushText, type Agent, type ParseState } from "./agents";
+import { flushText, userMessage, type Agent, type ParseState } from "./agents";
 import type { Ui } from "./ui";
 
 export interface LiveRun extends RunSummary {
@@ -28,8 +28,13 @@ const MAX_TEXT = 2_000_000;
 /** What a secret value is kept as in run history. */
 export const SECRET = "••••••";
 
+/** Builds the command that continues an agent's session (if any) with what the person said. */
+export type AgentNext = (session: string | undefined, messages: string[]) => { argv: string[]; stdin: string | undefined };
+
+type AgentRun = LiveRun & { proc?: Subprocess; textSize: number; stopping?: boolean; say?: (text: string) => void };
+
 export class Runs {
-  live = new Map<string, LiveRun & { proc?: Subprocess; textSize: number; stopping?: boolean }>();
+  live = new Map<string, AgentRun>();
   private listeners = new Set<RunListener>();
   private finished = new Map<string, (r: RunSummary) => void>();
 
@@ -60,6 +65,7 @@ export class Runs {
     delete rest.proc;
     delete rest.textSize;
     delete rest.stopping;
+    delete rest.say;
     return rest as RunSummary & { pendingAsk: LiveRun["pendingAsk"] };
   }
 
@@ -72,6 +78,8 @@ export class Runs {
   /**
    * A coding agent writing or changing a script, shown like a run of it: its steps and
    * messages stream as the run's output, Stop ends it, and it lands in the script's history.
+   * `next` builds the command that continues its session with what the person said while it
+   * worked (see say()); without it, they can't add anything.
    */
   startAgent(
     scriptId: string,
@@ -82,8 +90,9 @@ export class Runs {
     task: string,
     id: string = crypto.randomUUID(),
     extra: Record<string, unknown> = {},
+    next?: AgentNext,
   ): LiveRun {
-    const run: LiveRun & { textSize: number; proc?: Subprocess; stopping?: boolean } = {
+    const run: AgentRun = {
       id,
       script: scriptId,
       params: { task, agent: agent.short, ...extra },
@@ -102,50 +111,117 @@ export class Runs {
     this.emit({ type: "run", run: this.summary(run) });
     this.push(run, { t: "sys", text: `${agent.short} is working on it…`, at: Date.now() });
 
-    const st: ParseState = {};
-    let errTail = "";
-    (async () => {
-      const proc = Bun.spawn(argv, {
-        cwd,
-        stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
-        stdout: "pipe",
-        stderr: "pipe",
-        windowsHide: true,
-        env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", PWD: cwd },
-      } as any);
-      run.proc = proc;
-      const lines = async (stream: ReadableStream<Uint8Array>, each: (l: string) => void) => {
-        const dec = new TextDecoder();
-        let buf = "";
-        for await (const chunk of stream as any) {
-          buf += dec.decode(chunk, { stream: true });
-          let i;
-          while ((i = buf.indexOf("\n")) >= 0) {
-            each(buf.slice(0, i));
-            buf = buf.slice(i + 1);
-          }
+    // What the person said while it worked, for the next start (it couldn't take it live).
+    const inbox: string[] = [];
+    let session: string | undefined;
+    let st: ParseState = {};
+    let input: { write(s: string): unknown; flush?(): unknown; end(): unknown } | null = null;
+    let interrupted = false;
+    if (next)
+      run.say = (text) => {
+        if (input) {
+          // Claude Code reads it once its current step is done, and answers it in the same reply.
+          input.write(userMessage(text));
+          input.flush?.();
+          return;
         }
-        if (buf) each(buf);
+        inbox.push(text);
+        // Others are stopped now and continued with the message, if their session can be. Once
+        // it has said it's done (or before it has a session), the message waits for it to end.
+        if (!st.result && session && agent.resumes && run.proc && !interrupted) {
+          interrupted = true;
+          this.push(run, { t: "sys", text: `Stopping ${agent.short} to pass on your message…`, at: Date.now() });
+          killTree(run.proc);
+        }
       };
-      await Promise.all([
-        lines(proc.stdout as any, (l) => {
-          for (const e of agent.parse(l, st)) this.push(run, e);
-        }),
-        lines(proc.stderr as any, (l) => (errTail = (errTail + l + "\n").slice(-2000))),
-      ]);
-      const code = await proc.exited;
-      for (const e of flushText(st)) this.push(run, e);
-      // The agent's own session, so a chat can continue it next time.
-      if (st.session) run.params = { ...run.params, session: st.session };
-      const ok = code === 0 && (st.result?.ok ?? true);
-      if (!ok && !run.stopping) {
-        const why = (st.result && !st.result.ok && st.result.text) || errTail.trim().split("\n").slice(-3).join("\n") || `${agent.short} stopped with an error.`;
-        run.error = why;
-        this.push(run, { t: "err", text: why + "\n", at: Date.now() });
+
+    (async () => {
+      let cmd = { argv, stdin };
+      for (;;) {
+        st = {};
+        interrupted = false;
+        let errTail = "";
+        const live = !!agent.live;
+        const proc = Bun.spawn(cmd.argv, {
+          cwd,
+          stdin: live ? "pipe" : cmd.stdin === undefined ? "ignore" : new Blob([cmd.stdin]),
+          stdout: "pipe",
+          stderr: "pipe",
+          windowsHide: true,
+          env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", PWD: cwd },
+        } as any);
+        run.proc = proc;
+        if (live) {
+          input = proc.stdin as any;
+          input!.write(userMessage(cmd.stdin ?? task));
+          input!.flush?.();
+        }
+        // Its reply is done: no more input, so it ends (a message already sent still gets answered).
+        const close = () => {
+          if (!input) return;
+          const i = input;
+          input = null;
+          try {
+            i.end();
+          } catch {}
+        };
+        const lines = async (stream: ReadableStream<Uint8Array>, each: (l: string) => void) => {
+          const dec = new TextDecoder();
+          let buf = "";
+          for await (const chunk of stream as any) {
+            buf += dec.decode(chunk, { stream: true });
+            let i;
+            while ((i = buf.indexOf("\n")) >= 0) {
+              each(buf.slice(0, i));
+              buf = buf.slice(i + 1);
+            }
+          }
+          if (buf) each(buf);
+        };
+        await Promise.all([
+          lines(proc.stdout as any, (l) => {
+            for (const e of agent.parse(l, st)) this.push(run, e);
+            if (st.session) session = st.session;
+            if (st.result) close();
+          }),
+          lines(proc.stderr as any, (l) => (errTail = (errTail + l + "\n").slice(-2000))),
+        ]);
+        const code = await proc.exited;
+        close();
+        for (const e of flushText(st)) this.push(run, e);
+        if (st.session) session = st.session;
+        // The agent's own session, so a chat can continue it next time.
+        if (session) run.params = { ...run.params, session };
+        const ok = code === 0 && (st.result?.ok ?? true);
+        if (!run.stopping && next && inbox.length && (ok || interrupted)) {
+          cmd = next(agent.resumes ? session : undefined, inbox.splice(0));
+          continue;
+        }
+        if (!ok && !run.stopping) {
+          const why = (st.result && !st.result.ok && st.result.text) || errTail.trim().split("\n").slice(-3).join("\n") || `${agent.short} stopped with an error.`;
+          run.error = why;
+          this.push(run, { t: "err", text: why + "\n", at: Date.now() });
+        }
+        this.finish(run, ok ? 0 : code || 1, null);
+        return;
       }
-      this.finish(run, ok ? 0 : code || 1, null);
     })().catch((e) => this.finish(run, null, e?.message ?? String(e)));
     return run;
+  }
+
+  /**
+   * Something the person tells an agent while it works: it shows in the conversation and goes
+   * to the agent. If the agent is waiting on a question, it's the answer.
+   */
+  say(runId: string, text: string) {
+    const msg = text.trim();
+    if (!msg) throw new Error("Say what you'd like it to know.");
+    const run = this.live.get(runId);
+    if (!run || run.source !== "agent") throw new Error("It has already finished. Send it as a new message.");
+    if (run.pendingAsk && this.agentAnswers.has(runId)) return this.answer(runId, run.pendingAsk.id, msg);
+    if (!run.say) throw new Error("This one can't take messages while it works.");
+    this.push(run, { t: "you", text: msg, at: Date.now() });
+    run.say(msg);
   }
 
   get(id: string) {
