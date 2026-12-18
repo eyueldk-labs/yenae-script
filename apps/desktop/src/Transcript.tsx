@@ -13,7 +13,9 @@ type Part =
   | { kind: "text"; markdown: string }
   | { kind: "step"; text: string; detail: string[] }
   | { kind: "ask"; id: number; request: any; answer?: unknown }
-  | { kind: "error"; text: string };
+  | { kind: "error"; text: string }
+  /** What the person told it while it worked. */
+  | { kind: "you"; text: string };
 
 function parts(events: RunEvent[]): Part[] {
   const out: Part[] = [];
@@ -29,7 +31,8 @@ function parts(events: RunEvent[]): Part[] {
     } else if (e.t === "out") {
       if (last?.kind === "step") last.detail.push(e.text.replace(/\n$/, ""));
       else out.push({ kind: "step", text: "Output", detail: [e.text.replace(/\n$/, "")] });
-    } else if (e.t === "ask") out.push({ kind: "ask", id: e.id, request: e.request, answer: answers.get(e.id) });
+    } else if (e.t === "you") out.push({ kind: "you", text: e.text });
+    else if (e.t === "ask") out.push({ kind: "ask", id: e.id, request: e.request, answer: answers.get(e.id) });
     else if (e.t === "err" && e.text.trim()) {
       if (last?.kind === "error") last.text += "\n" + e.text.trim();
       else out.push({ kind: "error", text: e.text.trim() });
@@ -95,7 +98,8 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
   const [open, setOpen] = useState(false);
   const list = parts(run.events);
   const live = isLive(run);
-  const pending = (p: Part) => p.kind === "ask" && p.answer === undefined && run.pendingAsk?.id === p.id;
+  // Open questions and what the person said never fold away.
+  const pending = (p: Part) => p.kind === "you" || (p.kind === "ask" && p.answer === undefined && run.pendingAsk?.id === p.id);
 
   // While it works: only its latest steps. Once done: just its reply (and any error), with
   // everything it did folded into one row.
@@ -108,8 +112,9 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
   } else {
     const last = list.length - 1 - [...list].reverse().findIndex((p) => p.kind === "text");
     const reply = last < list.length && list.slice(last + 1).every((p) => p.kind !== "step") ? last : -1;
-    shown = list.filter((p, i) => i === reply || p.kind === "error");
-    folded = list.filter((p, i) => i !== reply && p.kind !== "error");
+    const keep = (p: Part, i: number) => i === reply || p.kind === "error" || p.kind === "you";
+    shown = list.filter(keep);
+    folded = list.filter((p, i) => !keep(p, i));
   }
   const steps = folded.filter((p) => p.kind === "step").length;
 
@@ -120,6 +125,10 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
       </div>
     ) : p.kind === "step" ? (
       <Step key={i} part={p} />
+    ) : p.kind === "you" ? (
+      <div key={i} className="chat-you">
+        {p.text}
+      </div>
     ) : p.kind === "ask" ? (
       pending(p) ? (
         <AskCard key={i} req={p.request} onAnswer={(v) => onAnswer(p.id, v)} />

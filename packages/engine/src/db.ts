@@ -10,7 +10,9 @@ export type RunEvent =
   | { t: "show"; item: unknown; at: number }
   | { t: "ask"; id: number; request: unknown; at: number }
   | { t: "answer"; id: number; value: unknown; at: number }
-  | { t: "sys"; text: string; at: number };
+  | { t: "sys"; text: string; at: number }
+  /** What the person told an agent while it worked. */
+  | { t: "you"; text: string; at: number };
 
 export interface RunSummary {
   id: string;

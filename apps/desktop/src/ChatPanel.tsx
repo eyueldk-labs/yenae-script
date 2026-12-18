@@ -61,15 +61,16 @@ export function ChatPanel({
 
   const send = async () => {
     const message = text.trim();
-    // One message at a time: the next continues the agent's session once this one is done.
-    if (!message || busy || working || !pick) return;
+    if (!message || busy || !pick) return;
     setBusy(true);
     setErr(null);
     try {
-      const r = await api.chat(pick, message, conversation ?? undefined);
+      // While it works, a message goes to it straight away (to steer it); otherwise it starts the next reply.
+      const liveTurn = turns.find(isLive);
+      if (liveTurn) await api.say(liveTurn.id, message);
+      else onConversation((await api.chat(pick, message, conversation ?? undefined)).conversation);
       setText("");
       if (input.current) input.current.style.height = "auto";
-      onConversation(r.conversation);
     } catch (e: any) {
       setErr(e.message);
     } finally {
@@ -128,7 +129,7 @@ export function ChatPanel({
             rows={1}
             value={text}
             aria-label={`Ask ${agent.short}`}
-            placeholder={working ? `${agent.short} is working…` : `Ask ${agent.short} anything…`}
+            placeholder={working ? `Tell ${agent.short} more while it works…` : `Ask ${agent.short} anything…`}
             onChange={(e) => {
               setText(e.target.value);
               e.target.style.height = "auto";
@@ -142,7 +143,7 @@ export function ChatPanel({
             }}
           />
           <AgentPicker api={api} harnesses={state.harnesses} up />
-          {working ? (
+          {working && !text.trim() ? (
             <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => turns.filter(isLive).forEach((t) => api.stop(t.id).catch(() => {}))}>
               <Square size={13} fill="currentColor" />
             </button>
