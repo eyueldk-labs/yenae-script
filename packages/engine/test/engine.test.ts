@@ -449,9 +449,14 @@ export default defineScript({
   await engine.rescan();
   // A stand-in for the app's shell: records what the engine asks of it and answers.
   const sent: any[] = [];
+  // The window opening is answered late, after the view has already called the script.
+  let openReply: (() => void) | undefined;
   engine.ui.attach((msg) => {
     sent.push(msg);
-    if ("req" in msg) queueMicrotask(() => engine.ui.fromShell({ t: "reply", req: msg.req }));
+    if (!("req" in msg)) return;
+    const reply = () => engine.ui.fromShell({ t: "reply", req: msg.req });
+    if ((msg as any).op === "window.open") openReply = reply;
+    else queueMicrotask(reply);
   });
   try {
     const run = engine.run("win", {}, "manual");
@@ -462,6 +467,11 @@ export default defineScript({
     };
     expect(await until(() => sent.some((m) => m.op === "window.open"))).toBe(true);
     const open = sent.find((m) => m.op === "window.open");
+    // The view calls the script's api even before the script has its window handle.
+    engine.ui.fromShell({ t: "view", label: open.label, msg: { kind: "call", id: 1, name: "add", data: 2 } });
+    await Bun.sleep(100);
+    openReply!();
+    expect(await until(() => !!(engine.runs.live.get(run.id) as any)?.windows)).toBe(true);
     expect(open.options).toMatchObject({ title: "Win", size: [200, 100], onTop: true });
     expect(open.init.state).toEqual({ count: 0 });
     const fs = require("node:fs");
@@ -472,7 +482,6 @@ export default defineScript({
     engine.ui.show(open.label);
     expect(sent.some((m) => m.op === "window.focus" && m.label === open.label)).toBe(true);
     // The view calls the script's api: the reply and the new state come back.
-    engine.ui.fromShell({ t: "view", label: open.label, msg: { kind: "call", id: 1, name: "add", data: 2 } });
     expect(await until(() => sent.some((m) => m.op === "window.send" && m.msg.kind === "reply"))).toBe(true);
     expect(sent.find((m) => m.op === "window.send" && m.msg.kind === "reply").msg).toMatchObject({ call: 1, value: 2 });
     expect(sent.some((m) => m.op === "window.send" && m.msg.kind === "state" && m.msg.state.count === 2)).toBe(true);
