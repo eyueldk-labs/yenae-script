@@ -651,8 +651,14 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
     }
   };
 
+  // The view can talk before window() has returned (a fast view, or the shell answering
+  // late): hold its calls and events until the script has its handle and set up listeners.
+  let markReady!: () => void;
+  const ready = new Promise<void>((r) => (markReady = r)).then(() => new Promise<void>((r) => setTimeout(r, 0)));
+
   handles.set(id, async (e) => {
     if (e.kind === "closed") return end();
+    await ready;
     if (e.kind === "emit") for (const fn of listeners.get(e.name) ?? []) fn(e.data);
     if (e.kind === "call") {
       try {
@@ -712,6 +718,7 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
     closed,
   };
   windows.set(key, handle);
+  markReady();
   return handle;
 }
 
