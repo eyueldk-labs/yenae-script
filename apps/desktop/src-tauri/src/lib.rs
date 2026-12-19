@@ -189,7 +189,7 @@ pub(crate) async fn start_engine_supervised(app: AppHandle) {
 fn kill_stale_engines(app: &AppHandle) {
     let Ok(data) = app.path().app_data_dir() else { return };
     let data = data.to_string_lossy().to_string();
-    let sys = processes();
+    let Some(sys) = processes() else { return };
     for (pid, p) in sys.processes() {
         let cmd: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
         let is_engine = cmd.iter().any(|a| a.ends_with("main.js")) && cmd.windows(2).any(|w| w[0] == "--data" && w[1] == data);
@@ -200,11 +200,12 @@ fn kill_stale_engines(app: &AppHandle) {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-fn processes() -> sysinfo::System {
+/// The process table, or None where sysinfo can't read it on this machine.
+fn processes() -> Option<sysinfo::System> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
-    let mut sys = System::new();
+    let mut sys = System::new().ok()?;
     sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
-    sys
+    Some(sys)
 }
 
 /// Ends a process and everything it started (scripts the engine was running).
@@ -424,7 +425,9 @@ pub(crate) fn stop_engine(app: &AppHandle) {
         std::thread::sleep(Duration::from_millis(50));
     }
     if !exited.load(Ordering::SeqCst) {
-        kill_tree(&processes(), sysinfo::Pid::from_u32(pid));
+        if let Some(sys) = processes() {
+            kill_tree(&sys, sysinfo::Pid::from_u32(pid));
+        }
         std::thread::sleep(Duration::from_millis(300));
     }
 }
@@ -572,13 +575,13 @@ mod tests {
         let mut child = std::process::Command::new(shell).args([flag, script]).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(500));
         let root = sysinfo::Pid::from_u32(child.id());
-        let sys = processes();
+        let sys = processes().expect("process table");
         let kids: Vec<_> = sys.processes().iter().filter(|(_, p)| p.parent() == Some(root)).map(|(pid, _)| *pid).collect();
         assert!(!kids.is_empty(), "the shell started something");
         kill_tree(&sys, root);
         let _ = child.wait();
         std::thread::sleep(Duration::from_millis(300));
-        let after = processes();
+        let after = processes().expect("process table");
         assert!(kids.iter().all(|k| after.process(*k).map_or(true, |p| p.status() == sysinfo::ProcessStatus::Zombie)), "its children are gone");
     }
 }
