@@ -349,6 +349,7 @@ export interface WindowSpec {
   resizable?: boolean;
   skipTaskbar?: boolean;
   visible?: boolean;
+  keepRunning?: boolean;
   theme?: boolean;
   state?: unknown;
 }
@@ -378,6 +379,7 @@ export type UiCommand =
 /** App -> SDK. */
 export type UiEvent =
   | { id: string; kind: "closed" }
+  | { id: string; kind: "hidden" }
   | { id: string; kind: "call"; call: number; name: string; data: unknown }
   | { id: string; kind: "emit"; name: string; data: unknown }
   | { id: string; kind: "click" }
@@ -565,6 +567,11 @@ export interface WindowOptions<S = unknown> {
   skipTaskbar?: boolean;
   /** false: open hidden, show later with `win.set({ visible: true })`. */
   visible?: boolean;
+  /**
+   * true: closing the window only hides it and the script keeps running. The person gets it
+   * back from the app (the script's "Its windows"), or the script shows it with `win.set({ visible: true })`.
+   */
+  keepRunning?: boolean;
   /** false: none of the app's styles (bring your own). */
   theme?: boolean;
   /** What the view gets from `useScript().state`. */
@@ -591,7 +598,7 @@ export interface WindowHandle<S = unknown> {
   /** The window's own api, callable from the script too. */
   readonly api: Record<string, (data?: any) => unknown>;
   close(): Promise<void>;
-  /** Resolves when the window has closed (by the person or by close()). */
+  /** Resolves when the window has closed (by the person or by close()). With `keepRunning`, only close() closes it. */
   readonly closed: Promise<void>;
 }
 
@@ -634,6 +641,7 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
     url: options.url,
     frame: options.frame,
     transparent: options.transparent,
+    keepRunning: options.keepRunning,
     theme: options.theme,
     state,
   };
@@ -658,6 +666,10 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
 
   handles.set(id, async (e) => {
     if (e.kind === "closed") return end();
+    if (e.kind === "hidden") {
+      visible = false;
+      return;
+    }
     await ready;
     if (e.kind === "emit") for (const fn of listeners.get(e.name) ?? []) fn(e.data);
     if (e.kind === "call") {

@@ -503,6 +503,60 @@ export default defineScript({
   }
 }, 120_000);
 
+test("a keepRunning window only hides when closed: the run keeps going until stopped", async () => {
+  const ws = engine.settings.workspace;
+  writePackage(ws, "bg", [
+    {
+      exportAs: "default",
+      file: "bg.ts",
+      body: `import { defineScript, window } from "@yenae/script";
+export default defineScript({
+  name: "Bg",
+  async run() {
+    const win = await window({ html: "./bg.html", keepRunning: true });
+    const t = setInterval(() => { if (!win.visible) { console.log("hidden, still running"); clearInterval(t); } }, 50);
+    await win.closed;
+    console.log("closed");
+  },
+});`,
+    },
+  ]);
+  writeFileSync(join(ws, "bg/src/scripts/bg.html"), "<p>hi</p>");
+  await engine.rescan();
+  const sent: any[] = [];
+  engine.ui.attach((msg) => {
+    sent.push(msg);
+    if ("req" in msg) queueMicrotask(() => engine.ui.fromShell({ t: "reply", req: msg.req }));
+  });
+  try {
+    const run = engine.run("bg", {}, "manual");
+    const until = async (ok: () => boolean, ms = 30_000) => {
+      const end = Date.now() + ms;
+      while (!ok() && Date.now() < end) await Bun.sleep(50);
+      return ok();
+    };
+    expect(await until(() => sent.some((m) => m.op === "window.open"))).toBe(true);
+    const open = sent.find((m) => m.op === "window.open");
+    expect(open.options.keepRunning).toBe(true);
+    // The person closes it: the app only hides it, and the run goes on.
+    engine.ui.fromShell({ t: "hidden", label: open.label });
+    await Bun.sleep(1000);
+    expect(engine.runs.live.has(run.id)).toBe(true);
+    expect(engine.ui.windows(run.id)).toEqual([{ label: open.label, title: "Bg" }]);
+    engine.runs.stop(run.id);
+    await engine.runs.whenDone(run.id);
+    const out = engine.store.getRun(run.id)!.events.filter((e) => e.t === "out").map((e: any) => e.text).join("");
+    expect(out).toContain("hidden, still running");
+    expect(out).not.toContain("closed");
+    const notes = engine.store.getRun(run.id)!.events.filter((e) => e.t === "sys").map((e: any) => e.text);
+    expect(notes).toContain("The window “Bg” was closed. The script keeps running in the background.");
+
+    expect(engine.ui.labels(run.id)).toEqual([]);
+  } finally {
+    engine.ui.attach(undefined as any);
+  }
+}, 120_000);
+
 test("a script reads and copies the clipboard through the app; the history keeps only the length", async () => {
   const ws = engine.settings.workspace;
   writePackage(ws, "clip", [

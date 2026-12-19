@@ -34,6 +34,7 @@ export type ToShell =
 export type FromShell =
   | { t: "reply"; req: number; error?: string; value?: unknown }
   | { t: "closed"; label: string }
+  | { t: "hidden"; label: string }
   | { t: "view"; label: string; msg: { kind: "hello" } | { kind: "call"; id: number; name: string; data: unknown } | { kind: "emit"; name: string; data: unknown } }
   | { t: "tray"; label: string; kind: "click" } | { t: "tray"; label: string; kind: "menu"; item: number }
   | { t: "hotkey"; label: string };
@@ -234,6 +235,9 @@ export class Ui {
       this.changed(item.run);
       this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed.`);
       to({ id: item.id, kind: "closed" });
+    } else if (msg.t === "hidden") {
+      this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed. The script keeps running in the background.`);
+      to({ id: item.id, kind: "hidden" });
     } else if (msg.t === "view") {
       const m = msg.msg;
       if (m.kind === "hello") this.shell?.({ op: "window.send", label: msg.label, msg: { kind: "state", state: item.state ?? null } });

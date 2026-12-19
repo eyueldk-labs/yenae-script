@@ -542,10 +542,17 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             // Closing the main window keeps the app (and schedules) running in the tray.
-            // A script's window really closes, and its script hears about it.
+            // A script's window really closes, and its script hears about it, unless the
+            // script asked to keep running in the background: then it only hides.
             if window.label().starts_with("s-") {
-                if let WindowEvent::Destroyed = event {
-                    script_ui::window_closed(window.app_handle(), window.label());
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        if script_ui::close_requested(window.app_handle(), window) {
+                            api.prevent_close();
+                        }
+                    }
+                    WindowEvent::Destroyed => script_ui::window_closed(window.app_handle(), window.label()),
+                    _ => {}
                 }
                 return;
             }
