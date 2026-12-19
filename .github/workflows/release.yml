@@ -119,7 +119,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       release_id: ${{ steps.r.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
@@ -214,7 +214,7 @@ jobs:
     # Windows stays on GitHub's runner: RelayRunner has no Windows provider in this workspace's order yet.
     runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-test.outputs.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
@@ -250,7 +250,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
@@ -308,7 +308,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       V: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.sha }}
       - uses: oven-sh/setup-bun@v2
