@@ -44,8 +44,8 @@ pub struct ScriptUi {
     owners: Mutex<HashMap<String, String>>,
     /// label -> a script's hotkey.
     hotkeys: Mutex<HashMap<String, Shortcut>>,
-    /// Windows that only hide when the person closes them (`keepRunning`).
-    keep_running: Mutex<HashSet<String>>,
+    /// Windows that only hide when the person closes them (`runInBackground`).
+    run_in_background: Mutex<HashSet<String>>,
 }
 
 fn base_url() -> String {
@@ -187,7 +187,7 @@ fn forget(app: &AppHandle, label: &str) {
     let ui = app.state::<ScriptUi>();
     ui.owners.lock().unwrap().remove(label);
     ui.served.lock().unwrap().remove(label);
-    ui.keep_running.lock().unwrap().remove(label);
+    ui.run_in_background.lock().unwrap().remove(label);
     let key = ui.hotkeys.lock().unwrap().remove(label);
     if let Some(k) = key {
         let _ = app.global_shortcut().unregister(k);
@@ -224,10 +224,10 @@ pub fn hotkey_pressed(app: &AppHandle, shortcut: &Shortcut) -> bool {
 }
 
 /// The person (or the view) asked a script window to close. Returns true when it was only
-/// hidden instead, because its script keeps running in the background (`keepRunning`).
+/// hidden instead, because its script keeps running in the background (`runInBackground`).
 pub fn close_requested(app: &AppHandle, window: &tauri::Window) -> bool {
     let label = window.label();
-    if !app.state::<ScriptUi>().keep_running.lock().unwrap().contains(label) {
+    if !app.state::<ScriptUi>().run_in_background.lock().unwrap().contains(label) {
         return false;
     }
     let _ = window.hide();
@@ -293,8 +293,8 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
         b = b.icon(icon.clone()).map_err(|e| e.to_string())?;
     }
     ui.owners.lock().unwrap().insert(label.to_string(), s(msg, "run").to_string());
-    if opts.get("keepRunning").and_then(Value::as_bool).unwrap_or(false) {
-        ui.keep_running.lock().unwrap().insert(label.to_string());
+    if opts.get("runInBackground").and_then(Value::as_bool).unwrap_or(false) {
+        ui.run_in_background.lock().unwrap().insert(label.to_string());
     }
     let w = match b.build() {
         Ok(w) => w,

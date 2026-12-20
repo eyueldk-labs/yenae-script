@@ -349,7 +349,7 @@ export interface WindowSpec {
   resizable?: boolean;
   skipTaskbar?: boolean;
   visible?: boolean;
-  keepRunning?: boolean;
+  runInBackground?: boolean;
   theme?: boolean;
   state?: unknown;
 }
@@ -571,7 +571,7 @@ export interface WindowOptions<S = unknown> {
    * true: closing the window only hides it and the script keeps running. The person gets it
    * back from the app (the script's "Its windows"), or the script shows it with `win.set({ visible: true })`.
    */
-  keepRunning?: boolean;
+  runInBackground?: boolean;
   /** false: none of the app's styles (bring your own). */
   theme?: boolean;
   /** What the view gets from `useScript().state`. */
@@ -598,7 +598,7 @@ export interface WindowHandle<S = unknown> {
   /** The window's own api, callable from the script too. */
   readonly api: Record<string, (data?: any) => unknown>;
   close(): Promise<void>;
-  /** Resolves when the window has closed (by the person or by close()). With `keepRunning`, only close() closes it. */
+  /** Resolves when the window has closed (by the person or by close()). With `runInBackground`, only close() closes it. */
   readonly closed: Promise<void>;
 }
 
@@ -641,7 +641,7 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
     url: options.url,
     frame: options.frame,
     transparent: options.transparent,
-    keepRunning: options.keepRunning,
+    runInBackground: options.runInBackground,
     theme: options.theme,
     state,
   };

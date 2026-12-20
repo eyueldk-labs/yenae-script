@@ -154,7 +154,7 @@ export default function Timer() {
   \`at\` (\`"center"\`, \`"top-left"\`, \`"top-right"\`, \`"bottom-left"\`, \`"bottom-right"\`, \`"cursor"\` or \`{ x, y }\`),
   \`frame: false\` (no title bar; mark a drag area with \`data-drag\` or \`<DragArea>\`), \`transparent\`, \`onTop\`,
   \`resizable\`, \`skipTaskbar\`, \`visible: false\` (open hidden),
-  \`keepRunning: true\` (closing only hides it and the script keeps running; the person reopens it from the app), \`theme: false\` (no app styles), \`state\`, \`api\`, \`onClose\`.
+  \`runInBackground: true\` (closing only hides it and the script runs on in the background; the person reopens it from the app), \`theme: false\` (no app styles), \`state\`, \`api\`, \`onClose\`.
 - The handle: \`win.set({...})\`, \`win.focus()\`, \`win.emit(name, data)\`, \`win.on(name, fn)\`, \`win.close()\`, \`win.closed\`.
 - In the view, \`useScript()\` gives \`state\`, \`api\` (each call returns a promise of the script's result),
   \`emit(name, data)\`, \`on(name, fn)\` and \`window\` (\`close()\`, \`minimize()\`, \`startDrag()\`).

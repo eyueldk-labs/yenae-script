@@ -503,7 +503,7 @@ export default defineScript({
   }
 }, 120_000);
 
-test("a keepRunning window only hides when closed: the run keeps going until stopped", async () => {
+test("a runInBackground window only hides when closed: the run keeps going until stopped", async () => {
   const ws = engine.settings.workspace;
   writePackage(ws, "bg", [
     {
@@ -513,7 +513,7 @@ test("a keepRunning window only hides when closed: the run keeps going until sto
 export default defineScript({
   name: "Bg",
   async run() {
-    const win = await window({ html: "./bg.html", keepRunning: true });
+    const win = await window({ html: "./bg.html", runInBackground: true });
     const t = setInterval(() => { if (!win.visible) { console.log("hidden, still running"); clearInterval(t); } }, 50);
     await win.closed;
     console.log("closed");
@@ -537,7 +537,7 @@ export default defineScript({
     };
     expect(await until(() => sent.some((m) => m.op === "window.open"))).toBe(true);
     const open = sent.find((m) => m.op === "window.open");
-    expect(open.options.keepRunning).toBe(true);
+    expect(open.options.runInBackground).toBe(true);
     // The person closes it: the app only hides it, and the run goes on.
     engine.ui.fromShell({ t: "hidden", label: open.label });
     await Bun.sleep(1000);
