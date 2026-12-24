@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs";
 import { ICONS } from "../../../packages/sdk/src/index";
 import { iconFor } from "../src/icons";
 
-const BRAND = "#4352b8";
+const BRAND = "#2457e6";
 const SIZE = 64;
 const out = join(import.meta.dir, "../../../packages/engine/assets/icons");
 mkdirSync(out, { recursive: true });

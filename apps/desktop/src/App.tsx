@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Plus, Search, Settings, Sparkles, X } from "lucide-react";
+import { Eye, MessageCircleQuestion, Plus, RefreshCw, RotateCcw, Search, Settings, Sparkles, Undo2, X } from "lucide-react";
 import { Api, EngineError, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
-import { defaults, missing } from "./Form";
+import { missing, startValues } from "./Form";
 import { ConfirmDeleteDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
 import { EditScriptDialog } from "./EditScript";
 import { Home, attentionOf, packagesOf } from "./Home";
@@ -10,7 +10,8 @@ import { Panel, type Opening } from "./Panel";
 import { isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
-import { CHAT, ChatPanel } from "./ChatPanel";
+import { Assistant, CHAT } from "./Assistant";
+import { Logo } from "./Logo";
 import { savedPick } from "./AgentPicker";
 import { setHueIds } from "./icons";
 import { applyUpdate, reportUiReady, useUpdateStatus } from "./updates";
@@ -136,8 +137,13 @@ export function App() {
   useEffect(() => store.set("selected", selected), [selected]);
 
   const script = state?.scripts.find((s) => s.id === selected) ?? null;
-  // The assistant chat takes the panel's place (undefined: closed; null: a new conversation).
-  const [chat, setChat] = useState<string | null | undefined>(undefined);
+  // The assistant's conversation (null: a new one), and whether it is open above the prompt.
+  const [chat, setChatRaw] = useState<string | null>(() => store.get("chat", null));
+  const [chatOpen, setChatOpen] = useState(false);
+  const setChat = (c: string | null) => {
+    setChatRaw(c);
+    store.set("chat", c);
+  };
   if (state) setHueIds(state.scripts.map((s) => s.id));
   const [allAlerts, setAllAlerts] = useState(false);
   const [scrolled, setScrolled] = useState(false);
@@ -248,8 +254,13 @@ export function App() {
   const open = (id: string, at: Omit<Opening, "key"> = {}) => {
     closing.current = false;
     openedByKeyboard.current = viaKeyboard.current;
-    if (id === CHAT) return setChat((c) => c ?? null);
-    setChat(undefined);
+    if (id === CHAT) {
+      const asking = at.run ? runs[at.run] : undefined;
+      if (asking) setChat(String(asking.params.conversation ?? asking.id));
+      setSelected(null);
+      setChatOpen(true);
+      return;
+    }
     const change = () => {
       setSelected(id);
       setOpening((o) => ({ ...at, key: o.key + 1 }));
@@ -277,7 +288,8 @@ export function App() {
     const s = state?.scripts.find((x) => x.id === id);
     if (!s || !api) return;
     const saved = typeof preset === "number" ? state?.presets[id]?.[preset]?.values : undefined;
-    const values = { ...defaults(s.params), ...(saved ?? store.get<Record<string, unknown>>(`values:${id}`, {})) };
+    // The same values the form opens with, so the card and the form agree.
+    const values = { ...startValues(s, state?.lastRuns[id]).values, ...saved };
     if (s.error || missing(s.params, values).length) {
       if (fromTray) import("@tauri-apps/api/core").then(({ invoke }) => invoke("show_window").catch(() => {}));
       return open(id, { focus: true });
@@ -300,7 +312,7 @@ export function App() {
       } else if (e.key === "Escape") {
         if (typing && t !== search.current) t.blur();
         else if (selected && !closing.current) close();
-        else if (chat !== undefined) setChat(undefined);
+        else if (chatOpen) setChatOpen(false);
         else if (query) {
           setQuery("");
           search.current?.focus();
@@ -337,7 +349,7 @@ export function App() {
               setConnectKey((k) => k + 1);
             }}
           >
-            Try again
+            <RotateCcw size={15} aria-hidden /> Try again
           </button>
           <button onClick={() => navigator.clipboard?.writeText([engineFail.failed, `Version ${engineFail.version}`, ...engineFail.log].join("\n"))}>Copy details</button>
         </div>
@@ -354,20 +366,16 @@ export function App() {
   if (!state || !api) return <div className="center muted">Starting Yenae Script…</div>;
 
   // The script whose panel is open keeps its row (marked as open) so nothing jumps.
-  const alerts = attention.needs.filter((n) => !dismissed.has(n.run));
-
+  // A script waiting for an answer says so on its own card, first in the list.
+  const alerts = attention.needs.filter((n) => !dismissed.has(n.run) && (n.kind === "failed" || (n.id === CHAT && !chatOpen)));
 
   return (
-    <div className={`app ${script || chat !== undefined ? "has-panel" : ""} ${wide ? "wide" : ""}`}>
+    <div className={`app ${script ? "has-panel" : ""} ${wide ? "wide" : ""}`}>
       <div className="catalog">
         {(
           <div className={`bar ${scrolled ? "scrolled" : ""}`}>
-            <span className="wordmark">
-              <svg className="logo" viewBox="0 0 24 24" aria-hidden>
-                <rect width="24" height="24" rx="7" fill="currentColor" />
-                <path d="M9.5 7.6v8.8a.6.6 0 0 0 .92.5l6.6-4.4a.6.6 0 0 0 0-1l-6.6-4.4a.6.6 0 0 0-.92.5Z" fill="var(--bg)" />
-                <rect x="5.5" y="7" width="2" height="10" rx="1" fill="var(--bg)" opacity=".55" />
-              </svg>
+            <span className="wordmark" title="Yenae Script">
+              <Logo />
               <span className="wordmark-text">Yenae Script</span>
             </span>
             <div className="search">
@@ -414,19 +422,6 @@ export function App() {
                 Reconnecting…
               </span>
             )}
-            <button
-              className={`ib ${chat !== undefined ? "on" : ""}`}
-              title="Assistant"
-              aria-label="Assistant"
-              aria-pressed={chat !== undefined}
-              onClick={() => {
-                if (chat !== undefined) return setChat(undefined);
-                setSelected(null);
-                setChat(store.get<string | null>("chat", null));
-              }}
-            >
-              <Sparkles size={18} />
-            </button>
             <button className="new-btn" onClick={() => setDialog("new")} aria-label="New script" title="New script">
               <Plus size={16} aria-hidden />
               <span className="label">New script</span>
@@ -449,13 +444,13 @@ export function App() {
                       const r = await api.updateScripts(savedPick(state.harnesses)!);
                       setSelected(null);
                       setChat(r.conversation);
-                      store.set("chat", r.conversation);
+                      setChatOpen(true);
                     } catch (e: any) {
                       setError(e.message);
                     }
                   }}
                 >
-                  Update them
+                  <Sparkles size={14} aria-hidden /> Update them
                 </button>
               ) : (
                 <span className="muted small">Install an AI agent such as Claude Code to update them.</span>
@@ -479,7 +474,7 @@ export function App() {
               </span>
               {upd.ready && !upd.applying && !upd.waiting && !shownError && (
                 <button className="primary small-btn" onClick={() => applyUpdate().catch(() => {})}>
-                  Restart to update
+                  <RefreshCw size={14} aria-hidden /> Restart to update
                 </button>
               )}
               {!upd.applying && (
@@ -505,7 +500,8 @@ export function App() {
                     <b>{n.name}</b> {n.kind === "waiting" ? "is waiting for your answer" : `failed ${n.when}`}
                   </span>
                   {n.id === selected ? null : (
-                    <button className={n.kind === "waiting" ? "primary small-btn" : "small-btn"} onClick={() => open(n.id, { run: n.run })}>
+                    <button className={`act ${n.kind === "waiting" ? "answer" : "stop"}`} onClick={() => open(n.id, { run: n.run })}>
+                      {n.kind === "waiting" ? <MessageCircleQuestion size={14} aria-hidden /> : <Eye size={14} aria-hidden />}
                       {n.kind === "waiting" ? "Answer" : "See why"}
                     </button>
                   )}
@@ -528,10 +524,11 @@ export function App() {
             state={state}
             runs={runs}
             selected={selected}
-            onOpen={(id, focus) => open(id, { focus })}
+            onOpen={(id, focus, run) => open(id, { focus, run })}
             onRun={quickRun}
             onEdit={(id) => setEditing({ id })}
             onDelete={(id) => setDeleting(id)}
+            onError={(e) => setError(e.message)}
             query={query}
             onClearSearch={() => {
               setQuery("");
@@ -539,22 +536,12 @@ export function App() {
             }}
           />
         </main>
+        {/* With a script open its own prompt is in the panel: one place to ask at a time. */}
+        <div className="assistant-slot" hidden={!!script}>
+          <Assistant api={api} state={state} runs={runs} setRuns={setRuns} conversation={chat} onConversation={setChat} open={chatOpen} onOpen={setChatOpen} />
+        </div>
       </div>
 
-      {chat !== undefined && !script && (
-        <ChatPanel
-          api={api}
-          state={state}
-          runs={runs}
-          setRuns={setRuns}
-          conversation={chat}
-          onConversation={(c) => {
-            setChat(c);
-            store.set("chat", c);
-          }}
-          onClose={() => setChat(undefined)}
-        />
-      )}
       {script && (
         <Panel
           key={script.id}
@@ -589,7 +576,7 @@ export function App() {
                   }
                 }}
               >
-                Undo
+                <Undo2 size={14} aria-hidden /> Undo
               </button>
               <button className="ib" aria-label="Dismiss" title="Dismiss" onClick={() => setUndo(null)}>
                 <X size={16} />

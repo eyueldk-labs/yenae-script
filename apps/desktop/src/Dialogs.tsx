@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { X } from "lucide-react";
+import { Check, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { isTauri, type Api, type State } from "./api";
 import { PathField } from "./PathField";
 import { applyUpdate, checkUpdates, noteLines, useUpdateStatus } from "./updates";
@@ -167,6 +167,7 @@ export function NewScriptDialog({
             Cancel
           </button>
           <button type="submit" className="primary" disabled={busy || !fileName || (!!agent && !what.trim())}>
+            {agent ? <Sparkles size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
             {busy ? "Creating…" : "Create script"}
           </button>
         </div>
@@ -186,7 +187,7 @@ export function ConfirmDeleteDialog({ name, onClose, onDelete }: { name: string;
           Cancel
         </button>
         <button type="button" className="danger" onClick={onDelete}>
-          Delete
+          <Trash2 size={15} aria-hidden /> Delete
         </button>
       </div>
     </Dialog>
@@ -220,7 +221,7 @@ function VersionRow() {
         <span>Version {upd.version}</span>
         {upd.ready && !upd.waiting && !upd.applying ? (
           <button type="button" className="primary small-btn" onClick={() => applyUpdate().catch(() => {})}>
-            Restart to update
+            <RefreshCw size={14} aria-hidden /> Restart to update
           </button>
         ) : (
           <button
@@ -232,7 +233,7 @@ function VersionRow() {
               checkUpdates().catch(() => {});
             }}
           >
-            Check for updates
+            <RefreshCw size={14} aria-hidden /> Check for updates
           </button>
         )}
       </div>
@@ -308,7 +309,7 @@ export function SettingsDialog({ api, state, onClose, onSaved }: { api: Api; sta
           {workspace === state.workspace ? (
             // Nothing to save (autostart applies at once): one way out.
             <button type="button" className="primary" onClick={onClose}>
-              Done
+              <Check size={15} aria-hidden /> Done
             </button>
           ) : (
             <>
@@ -328,7 +329,7 @@ export function SettingsDialog({ api, state, onClose, onSaved }: { api: Api; sta
                   }
                 }}
               >
-                Save
+                <Check size={15} aria-hidden /> Save
               </button>
             </>
           )}

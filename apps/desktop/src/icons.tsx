@@ -25,10 +25,10 @@ export const iconFor = (name: string): LucideIcon | undefined => ICONS[name];
 
 /**
  * Script colours. Each script keeps its colour (it starts from a hash of its id), and
- * colours are handed out so none repeats until all are used. Red and orange are left
- * out on purpose: red means "failed".
+ * colours are handed out so none repeats until all are used. Red, orange
+ * and green are left out on purpose: they mean stop or failed, needs you, and run.
  */
-export const HUES = 6;
+export const HUES = 8;
 let hues = new Map<string, number>();
 let hueKey = "";
 export function setHueIds(ids: string[]) {

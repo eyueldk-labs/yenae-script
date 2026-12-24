@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { ArrowUp, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { Api, Harness } from "./api";
 import { Dialog } from "./Dialogs";
 import { AgentPicker, usePick } from "./AgentPicker";
@@ -275,6 +275,7 @@ export function EditScriptDialog({
             {dirty.length ? "Cancel" : "Close"}
           </button>
           <button type="button" className="primary" disabled={!dirty.length || busy} onClick={save}>
+            <Check size={15} aria-hidden />
             {busy ? "Saving…" : dirty.length > 1 ? `Save ${dirty.length} files` : "Save"}
           </button>
         </div>
