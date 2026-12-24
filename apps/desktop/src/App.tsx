@@ -366,8 +366,8 @@ export function App() {
   if (!state || !api) return <div className="center muted">Starting Yenae Script…</div>;
 
   // The script whose panel is open keeps its row (marked as open) so nothing jumps.
-  // A script waiting for an answer says so on its own card, first in the list.
-  const alerts = attention.needs.filter((n) => !dismissed.has(n.run) && (n.kind === "failed" || (n.id === CHAT && !chatOpen)));
+  // A script waiting for an answer says so on its own card, first in the list; the assistant only when open and in view.
+  const alerts = attention.needs.filter((n) => !dismissed.has(n.run) && (n.kind === "failed" || (n.id === CHAT && (!chatOpen || !!script))));
 
   return (
     <div className={`app ${script ? "has-panel" : ""} ${wide ? "wide" : ""}`}>
