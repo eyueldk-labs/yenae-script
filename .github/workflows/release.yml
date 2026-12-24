@@ -36,19 +36,8 @@ concurrency:
 
 jobs:
   # Decides whether to release, and which commit.
-  # Where the release jobs run: RelayRunner's runner order (auto routing, 2-CPU Linux jobs; Windows legs below excepted).
-  relay-gate:
-    # RelayRunner's gateway claims this job: give it a token that can do nothing.
-    permissions: {}
-    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
-    with:
-      os: linux
-      arch: x64
-      cpus: 2
-
   gate:
-    needs: relay-gate
-    runs-on: ${{ needs.relay-gate.outputs.runner }}
+    runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
     timeout-minutes: 5
     permissions:
       contents: read
@@ -98,19 +87,10 @@ jobs:
           echo "go=true" >> "$GITHUB_OUTPUT"
 
   # Picks the version, writes the notes and opens a draft release for the builds to fill.
-  relay-prepare:
+  prepare:
     needs: gate
     if: needs.gate.outputs.go == 'true'
-    permissions: {}
-    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
-    with:
-      os: linux
-      arch: x64
-      cpus: 2
-
-  prepare:
-    needs: [gate, relay-prepare]
-    runs-on: ${{ needs.relay-prepare.outputs.runner }}
+    runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
     timeout-minutes: 10
     permissions:
       contents: write
@@ -195,24 +175,14 @@ jobs:
 
   # Tests run on their own, so a failing test on a new platform still leaves an
   # installer to try; the red job says what broke.
-  relay-test:
-    needs: prepare
-    permissions: {}
-    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
-    with:
-      os: linux
-      arch: x64
-      cpus: 2
-
   test:
-    needs: [prepare, relay-test]
+    needs: prepare
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-    # Windows stays on GitHub's runner: RelayRunner has no Windows provider in this workspace's order yet.
-    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-test.outputs.runner }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -224,17 +194,8 @@ jobs:
       - run: bun run typecheck
       - run: bun test
 
-  relay-build:
-    needs: prepare
-    permissions: {}
-    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
-    with:
-      os: linux
-      arch: x64
-      cpus: 2
-
   build:
-    needs: [prepare, relay-build]
+    needs: prepare
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -245,8 +206,7 @@ jobs:
           # 22.04 keeps the Linux build working on older distributions (glibc).
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-    # Windows stays on GitHub's runner (see test above); the Linux leg runs through RelayRunner.
-    runs-on: ${{ matrix.os == 'windows-latest' && 'windows-latest' || needs.relay-build.outputs.runner }}
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: write
     steps:
@@ -289,19 +249,10 @@ jobs:
           includeUpdaterJson: true
 
   # The small update, the update feeds, fixed-name downloads, then publish.
-  relay-publish:
-    needs: prepare
-    permissions: {}
-    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
-    with:
-      os: linux
-      arch: x64
-      cpus: 2
-
   publish:
-    needs: [prepare, build, relay-publish]
+    needs: [prepare, build]
     timeout-minutes: 20
-    runs-on: ${{ needs.relay-publish.outputs.runner }}
+    runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
     permissions:
       contents: write
     env:
