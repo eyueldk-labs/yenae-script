@@ -56,7 +56,7 @@ export default defineScript({
     source: { type: "folder", label: "Images", default: join(homedir(), "Pictures") },
   },
   // Suggested schedule; the user switches it on in the app.
-  // schedule: { every: "10m" },
+  // schedule: { every: "10m" }, or at set times: { cron: "0 9 * * 1-5" } (weekdays at 9:00, local time)
   async run({ params: { source } }) {
     const width = 1280; // a sensible fixed choice, not a setting
     console.log("plain output shows live in the app");

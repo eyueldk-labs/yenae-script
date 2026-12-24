@@ -28,6 +28,7 @@ export interface RunSummary {
 
 export interface ScheduleRow {
   script: string;
+  /** An interval ("10m") or a cron ("0 9 * * 1-5"). */
   every: string;
   params: Record<string, unknown>;
   enabled: boolean;

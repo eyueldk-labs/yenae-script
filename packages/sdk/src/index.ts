@@ -101,10 +101,18 @@ export function fieldSpec(key: string, field: Field): ParamSpec {
 
 // ---------------------------------------------------------------- scripts
 
-export interface Schedule {
-  /** "30s", "10m", "2h", "1d" */
-  every: string;
-}
+/** How often a script runs: an interval, or a cron for set times. */
+export type Schedule =
+  | {
+      /** "30s", "10m", "2h", "1d" */
+      every: string;
+      cron?: never;
+    }
+  | {
+      /** Minute, hour, day, month, weekday, in the computer's time zone: "0 9 * * 1-5" is weekdays at 9:00. */
+      cron: string;
+      every?: never;
+    };
 
 /** Icons a script can show in the app (and in its tray icon). Without one, the app draws the name's first letter. */
 export const ICONS = [

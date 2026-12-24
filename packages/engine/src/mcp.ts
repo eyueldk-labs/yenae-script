@@ -176,11 +176,11 @@ export function mcpTools(engine: Engine): Tool[] {
     },
     {
       name: "set_schedule",
-      description: "Run a script on an interval while the app is open, e.g. every 10m. Set enabled false to turn it off.",
+      description: "Run a script on an interval (every 10m) or at set times (a cron) while the app is open. An interval also runs once right away; a cron waits for its time. Set enabled false to turn it off.",
       inputSchema: obj(
         {
           script: str("Script path"),
-          every: str("Interval: 30s, 10m, 2h or 1d"),
+          every: str("Interval (30s, 10m, 2h, 1d) or a five-part cron in the computer's time zone (0 9 * * 1-5)"),
           enabled: { type: "boolean" },
           params: { type: "object", description: "Param values used for scheduled runs" },
         },

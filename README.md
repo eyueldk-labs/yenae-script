@@ -28,7 +28,7 @@ export default defineScript({
   name: "Update unpacked extension",
   params: { zipUrl: { label: "Zip URL" }, target: { type: "folder", label: "Extension folder" } },
   icon: "download",                    // the tile icon (see ICONS in the SDK)
-  schedule: { every: "10m" },          // suggested; switched on in the app
+  schedule: { every: "10m" },          // or { cron: "0 9 * * 1-5" }; suggested, switched on in the app
   async run({ params: { zipUrl, target } }) {
     if (!(await ask({ type: "boolean", label: `Mirror into ${target}?` }))) return;
     show({ markdown: "**Done**" });
