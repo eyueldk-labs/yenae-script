@@ -37,7 +37,8 @@ export interface Script {
   /** Icon name from defineScript (see the SDK's ICONS). */
   icon?: string;
   params: Record<string, ParamSpec>;
-  schedule?: { every: string };
+  /** What the script suggests: an interval or a cron. */
+  schedule?: { every?: string; cron?: string };
   plain: boolean;
   /** The script calls ask.* itself, so a run may stop and wait for an answer. */
   asks: boolean;
@@ -46,6 +47,7 @@ export interface Script {
 
 export interface Schedule {
   script: string;
+  /** An interval ("10m") or a cron ("0 9 * * 1-5"). */
   every: string;
   params: Record<string, unknown>;
   enabled: boolean;

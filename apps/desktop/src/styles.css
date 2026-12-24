@@ -452,7 +452,7 @@ button.stop:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 8%,
 .hint.bad { color: var(--bad); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .run-btn { min-width: 132px; padding: 9px 22px; font-weight: 650; font-size: 15px; }
-.every { width: 88px; }
+.every { width: 150px; }
 .msg.bad { color: var(--bad); }
 .msg.note { color: var(--muted); }
 .error-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

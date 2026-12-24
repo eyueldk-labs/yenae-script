@@ -5,6 +5,27 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Store } from "../src/db";
 import { insideWorkspace, parseEvery } from "../src/paths";
+import { nextTime } from "../src/scheduler";
+
+describe("nextTime", () => {
+  // Thursday 24 Dec 2026, 20:00 local time.
+  const from = new Date(2026, 11, 24, 20, 0).getTime();
+
+  test("adds an interval", () => {
+    expect(nextTime("10m", from)).toBe(from + 600_000);
+  });
+  test("finds a cron's next time, in local time", () => {
+    expect(nextTime("0 9 * * *", from)).toBe(new Date(2026, 11, 25, 9, 0).getTime());
+    expect(nextTime(" 30 8 * * 1-5 ", new Date(2026, 11, 25, 9, 0).getTime())).toBe(new Date(2026, 11, 28, 8, 30).getTime());
+    expect(nextTime("@daily", from)).toBe(new Date(2026, 11, 25).getTime());
+  });
+  test("says what is wrong with one it can't use", () => {
+    expect(() => nextTime("99 9 * * *", from)).toThrow("Can't read cron");
+    expect(() => nextTime("* * * * * *", from)).toThrow("Can't read cron");
+    expect(() => nextTime("0 0 30 2 *", from)).toThrow("never comes up");
+    expect(() => nextTime("soon", from)).toThrow("Can't read interval");
+  });
+});
 
 describe("parseEvery", () => {
   test("reads common intervals", () => {
