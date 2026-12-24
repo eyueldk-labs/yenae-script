@@ -1,3 +1,4 @@
+import cronstrue from "cronstrue";
 import type { ParamSpec, RunStatus, RunSummary } from "./api";
 import { fmtValue, labelOf } from "./Form";
 
@@ -66,19 +67,37 @@ export const SOURCE: Record<RunSummary["source"], string> = { manual: "", schedu
 /** An AI agent at work on a script ("Claude"), or null for an ordinary run. */
 export const agentOf = (r: Pick<RunSummary, "source" | "params">) => (r.source === "agent" ? String(r.params.agent ?? "AI") : null);
 
-/** "10m" -> "10 minutes", "1d" -> "day", for "every …". */
-export function fmtEvery(every: string) {
-  const m = /^\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d|day)?s?\s*$/i.exec(every);
-  if (!m) return every;
-  const n = Number(m[1]);
-  const unit = { s: "second", m: "minute", h: "hour", d: "day" }[(m[2] ?? "m").toLowerCase()[0] as "s" | "m" | "h" | "d"];
-  return n === 1 ? unit : `${n} ${unit}s`;
+const HOUR12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
+
+/** A five-part cron in words, to follow "runs": "at 9:00 AM on weekdays". Null when it isn't a cron. */
+export function fmtCron(cron: string): string | null {
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5 && !cron.trim().startsWith("@")) return null;
+  try {
+    const text = cronstrue
+      .toString(cron.trim(), { use24HourTimeFormat: !HOUR12, trimHoursLeadingZero: true })
+      .replace(", Monday through Friday", " on weekdays")
+      .replace(", only on ", " on ");
+    // "At 9:00 AM" alone means every day: say so.
+    const daily = /^At [\d:]+( [AP]M)?( and [\d:]+( [AP]M)?)?$/.test(text);
+    return text[0]!.toLowerCase() + text.slice(1) + (daily ? " every day" : "");
+  } catch {
+    return null;
+  }
 }
 
-/** "10m" -> "10 min", "1h" -> "hour", for tight places like cards. */
+/** A schedule in words, to follow "runs": "every 10 minutes", "at 9:00 AM on weekdays". */
+export function fmtEvery(every: string) {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d|day)?s?\s*$/i.exec(every);
+  if (!m) return fmtCron(every) ?? every;
+  const n = Number(m[1]);
+  const unit = { s: "second", m: "minute", h: "hour", d: "day" }[(m[2] ?? "m").toLowerCase()[0] as "s" | "m" | "h" | "d"];
+  return n === 1 ? `every ${unit}` : `every ${n} ${unit}s`;
+}
+
+/** The same for tight places like cards: "10 min", "hourly", "9:00 AM on weekdays". */
 export function fmtEveryShort(every: string) {
   const long = fmtEvery(every);
-  // A bare unit means "every 1 …": say it as a word ("hourly"), not just "hour".
-  const one: Record<string, string> = { second: "every sec", minute: "every min", hour: "hourly", day: "daily" };
-  return one[long] ?? long.replace(/minutes?/, "min").replace(/seconds?/, "sec").replace(/hours?/, "h");
+  const one: Record<string, string> = { "every second": "every sec", "every minute": "every min", "every hour": "hourly", "every day": "daily" };
+  return one[long] ?? long.replace(/^(every|at) (?=\d)/, "").replace(/\bminutes?/, "min").replace(/\bseconds?/, "sec").replace(/\bhours?/, "h");
 }

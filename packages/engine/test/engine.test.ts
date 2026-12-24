@@ -124,6 +124,27 @@ test("state shows each schedule's last run and recent runs", async () => {
   engine.setSchedule("p#hi", "1h", {}, false);
 }, 30_000);
 
+test("a cron waits for its time, runs when it is due, and then waits for the next", async () => {
+  const minutes = (n: number) => { const d = new Date(Date.now() + n * 60_000); return `${d.getMinutes()} ${d.getHours()} * * *`; };
+  const cron = minutes(120);
+  const before = engine.state().lastRuns["p#hi"]?.id;
+  const row = engine.setSchedule("p#hi", cron, {}, true);
+  expect(row.nextRun!).toBeGreaterThan(Date.now() + 60 * 60_000);
+  await engine.scheduler.tick();
+  expect(engine.state().lastRuns["p#hi"]?.id).toBe(before);
+
+  engine.store.saveSchedule({ ...row, nextRun: Date.now() - 1000 });
+  await engine.scheduler.tick();
+  const after = engine.store.schedules().find((s) => s.script === "p#hi")!;
+  expect(after.lastRunId).not.toBe(row.lastRunId);
+  expect(after.nextRun).toBe(row.nextRun);
+  await engine.runs.whenDone(after.lastRunId!);
+
+  expect(() => engine.setSchedule("p#hi", "0 25 * * *", {}, true)).toThrow("Can't read cron");
+  expect(engine.store.schedules().find((s) => s.script === "p#hi")!.every).toBe(cron);
+  engine.setSchedule("p#hi", cron, {}, false);
+}, 30_000);
+
 test("state carries each script's last run", () => {
   expect(engine.state().lastRuns["p#ask"]?.script).toBe("p#ask");
 });

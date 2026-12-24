@@ -16,7 +16,7 @@ It is built for the owner first. Later it may be shared with other developers, s
 
 ## Product Purpose
 
-Yenae Script runs your own scripts through one flow: pick a script, fill in its generated form, run it, watch the live output, then see it in history. Scripts can also run on interval schedules while the app sits in the tray.
+Yenae Script runs your own scripts through one flow: pick a script, fill in its generated form, run it, watch the live output, then see it in history. Scripts can also run on a schedule (an interval or a cron) while the app sits in the tray.
 
 It is also where scripts get written. Local agents write and run scripts through its MCP server, and the app can open the user's installed agent in a terminal, in the scripts folder, with the task. Yenae Script has no agent of its own.
 
@@ -37,7 +37,7 @@ Unrelated to the Yenae bot platform. It shares no code, branding or assets with 
 
 ## Capabilities and Constraints
 
-- Engine: a Bun process that scans the workspace, reads each script's form by importing it in "describe" mode, runs scripts over Bun IPC, stores history in SQLite, runs interval schedules, and serves an HTTP API, WebSocket and MCP at `127.0.0.1:47321` behind a token.
+- Engine: a Bun process that scans the workspace, reads each script's form by importing it in "describe" mode, runs scripts over Bun IPC, stores history in SQLite, runs schedules, and serves an HTTP API, WebSocket and MCP at `127.0.0.1:47321` behind a token.
 - Run states: running, waiting (for an answer), and finished runs with exit status. Stop ends a script and anything it started.
 - Default window is 1040×700. The layout also works down to phone width, and nothing may scroll sideways.
 - Follows the system light or dark theme.

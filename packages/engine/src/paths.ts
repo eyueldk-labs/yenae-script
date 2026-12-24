@@ -30,7 +30,7 @@ export function insideWorkspace(workspace: string, rel: string): string {
 /** "30s" | "10m" | "2h" | "1d" | "15" (minutes) -> milliseconds. */
 export function parseEvery(every: string): number {
   const m = /^\s*(\d+(?:\.\d+)?)\s*(s|sec|m|min|h|hr|d|day)?s?\s*$/i.exec(every);
-  if (!m) throw new Error(`Can't read interval "${every}". Use e.g. 30s, 10m, 2h, 1d.`);
+  if (!m) throw new Error(`Can't read interval "${every}". Use e.g. 30s, 10m, 2h, 1d, or a cron like 0 9 * * 1-5.`);
   const n = Number(m[1]);
   const unit = (m[2] ?? "m").toLowerCase()[0];
   const ms = n * { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[unit as "s" | "m" | "h" | "d"];

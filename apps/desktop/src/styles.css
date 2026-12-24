@@ -424,7 +424,7 @@ details.more[open] > summary { margin-bottom: 12px; }
 .hint.bad { color: var(--bad-text); }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .run-btn { min-width: 132px; min-height: 42px; padding: 0 22px; font-size: 15px; }
-.every { width: 88px; }
+.every { width: 150px; }
 .msg.bad { color: var(--bad-text); }
 .msg.note { color: var(--muted); }
 .error-wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }

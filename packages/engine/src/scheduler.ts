@@ -1,9 +1,26 @@
+import { Cron } from "croner";
 import type { ScheduleRow, Store } from "./db";
 import { parseEvery } from "./paths";
 
+/** A schedule's `every` is an interval ("10m") or a cron ("0 9 * * 1-5", "@daily"). */
+const isCron = (every: string) => /^@|\S\s+\S+\s+\S/.test(every.trim());
+
+/** When a schedule runs next after `from`, in the computer's own time zone. Throws, in plain words, when it can't be read. */
+export function nextTime(every: string, from: number): number {
+  if (!isCron(every)) return from + parseEvery(every);
+  let next: Date | null;
+  try {
+    next = new Cron(every.trim(), { mode: "5-part", paused: true }).nextRun(new Date(from));
+  } catch {
+    throw new Error(`Can't read cron "${every}". Use five parts: minute, hour, day, month, weekday. E.g. 0 9 * * 1-5.`);
+  }
+  if (!next) throw new Error(`The cron "${every}" never comes up.`);
+  return next.getTime();
+}
+
 /**
  * Runs enabled schedules while the app is open. A run that is still going when the
- * next one is due is skipped, and runs missed while the app was closed are not made up.
+ * next one is due is skipped. Runs missed while the app was closed become one run when it opens.
  */
 export class Scheduler {
   private timer: Timer | undefined;
@@ -24,7 +41,7 @@ export class Scheduler {
   }
 
   set(script: string, every: string, params: Record<string, unknown>, enabled: boolean): ScheduleRow {
-    const ms = parseEvery(every);
+    const next = nextTime(every, Date.now());
     const prev = this.store.schedules().find((s) => s.script === script);
     const wasOn = prev?.enabled && prev.every === every;
     const row: ScheduleRow = {
@@ -32,11 +49,11 @@ export class Scheduler {
       every,
       params,
       enabled,
-      // Turning a schedule on runs it now; changing nothing keeps its slot.
-      nextRun: enabled ? (wasOn ? prev!.nextRun : Date.now()) : null,
+      // Turning an interval on runs it now, a cron waits for its time; changing nothing keeps its slot.
+      nextRun: enabled ? (wasOn ? prev!.nextRun : isCron(every) ? next : Date.now()) : null,
       lastRunId: prev?.lastRunId ?? null,
     };
-    if (enabled && row.nextRun === null) row.nextRun = Date.now() + ms;
+    if (enabled && row.nextRun === null) row.nextRun = next;
     this.store.saveSchedule(row);
     if (enabled) queueMicrotask(() => this.tick());
     return row;
@@ -50,14 +67,14 @@ export class Scheduler {
       const now = Date.now();
       for (const s of this.store.schedules()) {
         if (!s.enabled || s.nextRun === null || s.nextRun > now) continue;
-        let ms: number;
+        let next: number;
         try {
-          ms = parseEvery(s.every);
+          next = nextTime(s.every, now);
         } catch {
           continue;
         }
         const runId = await this.trigger(s).catch(() => null);
-        this.store.saveSchedule({ ...s, nextRun: now + ms, lastRunId: runId ?? s.lastRunId });
+        this.store.saveSchedule({ ...s, nextRun: next, lastRunId: runId ?? s.lastRunId });
       }
     } finally {
       this.busy = false;

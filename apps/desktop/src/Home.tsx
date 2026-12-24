@@ -126,7 +126,7 @@ export function Home({
             data-tile
             data-id={id}
             data-where={where}
-            aria-label={[s.name, b?.text, sched ? `runs every ${fmtEvery(sched.every)}` : ""].filter(Boolean).join(", ")}
+            aria-label={[s.name, b?.text, sched ? `runs ${fmtEvery(sched.every)}` : ""].filter(Boolean).join(", ")}
             aria-description={s.description}
             aria-current={selected === id ? "true" : undefined}
             onClick={(e) => onOpen(id, e.detail === 0)}
@@ -424,7 +424,7 @@ function CardStatus({ script, values, last, every, badge }: { script: Script; va
         {status.text}
       </span>
       {every && (
-        <span className="every-tag" title={`Runs every ${fmtEvery(every)}`}>
+        <span className="every-tag" title={`Runs ${fmtEvery(every)}`}>
           <Clock size={12} aria-hidden />
           <span className="every-text">{fmtEveryShort(every)}</span>
         </span>

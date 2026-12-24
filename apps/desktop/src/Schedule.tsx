@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Power, PowerOff } from "lucide-react";
 import { isTauri, type Api, type RunSummary, type Schedule, type Script } from "./api";
 import { ParamForm, fmtValue, labelOf, missing } from "./Form";
-import { STATUS, fmtAgo, fmtEvery, fmtWhen, isLive } from "./fmt";
+import { STATUS, fmtAgo, fmtCron, fmtEvery, fmtWhen, isLive } from "./fmt";
 
 /**
  * A schedule is saved with its own values, separate from the form, so a one-off run
@@ -32,7 +32,7 @@ export function SchedulePanel({
   atStartup: boolean;
 }) {
   const on = !!schedule?.enabled;
-  const [every, setEvery] = useState(schedule?.every ?? script.schedule?.every ?? "1h");
+  const [every, setEvery] = useState(schedule?.every ?? script.schedule?.every ?? script.schedule?.cron ?? "1h");
   const [editing, setEditing] = useState<Record<string, unknown> | null>(null);
   const [invalid, setInvalid] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -77,6 +77,7 @@ export function SchedulePanel({
   ];
   const isPreset = presets.some(([v]) => v === every.trim());
   const [custom, setCustom] = useState(!isPreset);
+  const cron = custom ? fmtCron(every) : null;
   const pickEvery = (v: string) => {
     if (v === "custom") return setCustom(true);
     setCustom(false);
@@ -100,7 +101,7 @@ export function SchedulePanel({
     <div className="sched" role="tabpanel" id="panel-schedule" aria-labelledby="tab-schedule">
       <div className="sched-head">
         <div className="grow">
-          <div className="sched-title">{on ? `On, every ${fmtEvery(schedule!.every)}` : "Run this script automatically"}</div>
+          <div className="sched-title">{on ? `On, ${fmtEvery(schedule!.every)}` : "Run this script automatically"}</div>
           <div className="muted small">
             {on
               ? last && isLive(last)
@@ -141,7 +142,7 @@ export function SchedulePanel({
                 if (on) save(true, schedule!.params);
               }}
             >
-              <input className="every" aria-label="Every" value={every} onChange={(e) => setEvery(e.target.value)} placeholder="e.g. 2h" />
+              <input className="every" aria-label="Interval or cron" value={every} onChange={(e) => setEvery(e.target.value)} placeholder="2h or 0 9 * * 1-5" spellCheck={false} />
               {on && everyChanged && (
                 <button type="submit" disabled={busy || !every.trim()}>
                   Save
@@ -150,15 +151,23 @@ export function SchedulePanel({
             </form>
           )}
         </div>
-        {custom && <div className="hint">A number and s, m, h or d: 30s, 10m, 2h, 1d.</div>}
+        {custom && <div className="hint">{cron ? `Runs ${cron}.` : "An interval (30s, 10m, 2h, 1d) or a cron (0 9 * * 1-5)."}</div>}
         {!on && (
           <div className={`hint ${needs.length ? "bad" : ""}`}>
             {needs.length
               ? `Fill in ${needs.map((k) => labelOf(k, script.params[k]!)).join(", ")} on the Run tab first.`
-              : "Turning it on runs it once now."}
+              : cron
+                ? "Turning it on waits for that time."
+                : "Turning it on runs it once now."}
           </div>
         )}
       </div>
+
+      {err && (
+        <div className="msg bad" role="alert">
+          {err}
+        </div>
+      )}
 
       {script.asks && (
         <p className="note warn" role="note">
@@ -258,12 +267,6 @@ export function SchedulePanel({
           <span className="muted small block">{needsForStartup.length && !atStartup ? `Fill in ${needsForStartup.map((k) => labelOf(k, script.params[k]!)).join(", ")} on the Run tab first.` : "Once each time you sign in, with the Run tab's values."}</span>
         </span>
       </label>
-
-      {err && (
-        <div className="msg bad" role="alert">
-          {err}
-        </div>
-      )}
     </div>
   );
 }

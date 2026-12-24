@@ -11,7 +11,7 @@ import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
 import { AGENTS, type AgentPick, agentCommand, agentModels, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
-import { insideWorkspace, parseEvery, toPosix } from "./paths";
+import { insideWorkspace, toPosix } from "./paths";
 import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
 import type { RunSource, RunSummary } from "./db";
 
@@ -388,7 +388,6 @@ export class Engine {
 
   setSchedule(script: string, every: string, params: Record<string, unknown>, enabled: boolean) {
     this.script(script);
-    parseEvery(every);
     const row = this.scheduler.set(script, every, params, enabled);
     for (const l of this.changeListeners) l();
     return row;
