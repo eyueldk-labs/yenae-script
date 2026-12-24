@@ -222,7 +222,9 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .card-status { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .card-last.status-failed .card-status { color: var(--bad-text); font-weight: 550; }
 .card-last.status-waiting .card-status { color: var(--warn-text); font-weight: 550; }
-.every-tag { flex: 0 100 auto; min-width: 48px; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+.every-tag { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
+/* Beside a schedule the status keeps its words; a long schedule shortens instead. */
+.card-status:not(:last-child) { flex-shrink: 0; max-width: 65%; }
 .every-tag svg { flex: none; }
 .every-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* A run that just finished: its line glows briefly. */
