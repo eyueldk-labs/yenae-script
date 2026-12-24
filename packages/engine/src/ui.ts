@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { RunWindow } from "./runs";
 import { ICONS, type UiCommand, type UiEvent, type WindowSpec } from "@yenae/script";
 import { buildView } from "./views";
 
@@ -48,6 +49,8 @@ interface Item {
   name?: string;
   /** A window's title. */
   title?: string;
+  /** The window isn't showing, but its script still has it. */
+  hidden?: boolean;
 }
 
 export interface UiDeps {
@@ -60,7 +63,7 @@ export interface UiDeps {
   /** A line in the run's output, so its history shows what it opened and when it closed. */
   note?(run: string, text: string): void;
   /** A run's windows changed (the app lists them). */
-  windowsChanged?(run: string, windows: { label: string; title: string }[]): void;
+  windowsChanged?(run: string, windows: RunWindow[]): void;
 }
 
 export const NO_SHELL = "Windows, tray icons, hotkeys and the clipboard need the Yenae Script app (this engine runs without it).";
@@ -123,7 +126,7 @@ export class Ui {
         const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
         const base = { label, run, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
         const name = `the window “${base.options.title}”`;
-        this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null, name, title: base.options.title });
+        this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null, name, title: base.options.title, hidden: base.options.visible === false });
         try {
           if (url) {
             if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
@@ -145,6 +148,7 @@ export class Ui {
         if (!item) return null;
         const { state, ...options } = cmd.options;
         if (Object.keys(options).length) send({ op: "window.set", label, options });
+        if (options.visible !== undefined) this.setHidden(item, !options.visible);
         if (options.title !== undefined && options.title !== item.title) {
           item.title = options.title;
           this.changed(run);
@@ -162,7 +166,10 @@ export class Ui {
         if (item) send({ op: "window.send", label, msg: { kind: "reply", call: cmd.call, value: cmd.value ?? null, error: cmd.error } });
         return null;
       case "window.focus":
-        if (item) send({ op: "window.focus", label });
+        if (item) {
+          send({ op: "window.focus", label });
+          this.setHidden(item, false);
+        }
         return null;
       case "window.close":
         if (item) {
@@ -237,6 +244,7 @@ export class Ui {
       to({ id: item.id, kind: "closed" });
     } else if (msg.t === "hidden") {
       this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed. The script keeps running in the background.`);
+      this.setHidden(item, true);
       to({ id: item.id, kind: "hidden" });
     } else if (msg.t === "view") {
       const m = msg.msg;
@@ -261,9 +269,9 @@ export class Ui {
     if (had) this.shell?.({ op: "cleanup", run });
   }
 
-  /** A run's open windows, as the app lists them. */
-  windows(run: string) {
-    return [...this.items].filter(([, i]) => i.run === run && i.kind === "window").map(([label, i]) => ({ label, title: i.title ?? "Window" }));
+  /** A run's windows, as the app lists them. */
+  windows(run: string): RunWindow[] {
+    return [...this.items].filter(([, i]) => i.run === run && i.kind === "window").map(([label, i]) => ({ label, title: i.title ?? "Window", ...(i.hidden && { hidden: true }) }));
   }
 
   /** The person picked a script's window in the app: bring it forward (shown if it was hidden). */
@@ -271,6 +279,14 @@ export class Ui {
     const item = this.items.get(label);
     if (!item || item.kind !== "window") throw new Error("That window is closed.");
     this.shell?.({ op: "window.focus", label });
+    this.setHidden(item, false);
+  }
+
+  /** Showing or hiding a window updates the app's list, only when it changed. */
+  private setHidden(item: Item, hidden: boolean) {
+    if (!!item.hidden === hidden) return;
+    item.hidden = hidden;
+    this.changed(item.run);
   }
 
   private changed(run: string) {

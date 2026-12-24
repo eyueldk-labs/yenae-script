@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { LucideIcon } from "lucide-react";
 import { holdModal } from "./Dialogs";
 
 export type MenuEntry =
-  | { label: string; onSelect: () => void; hint?: string; checked?: boolean; disabled?: boolean }
+  | { label: string; onSelect: () => void; icon?: LucideIcon; danger?: boolean; hint?: string; checked?: boolean; disabled?: boolean }
   | { heading: string }
   | "separator";
 
@@ -68,12 +69,14 @@ export function Menu({ x, y, items, onClose, label }: { x: number; y: number; it
           <button
             key={i}
             role="menuitem"
+            className={it.danger ? "danger-item" : undefined}
             disabled={it.disabled}
             onClick={() => {
               close.current();
               it.onSelect();
             }}
           >
+            {it.icon && <it.icon size={15} aria-hidden />}
             <span className="grow">{it.label}</span>
             {it.checked && <span aria-hidden>✓</span>}
             {it.hint && <span className="muted small">{it.hint}</span>}

@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { MessageCircleQuestion } from "lucide-react";
+import { Check, MessageCircleQuestion, X } from "lucide-react";
 import { isTauri, pickPath, type AskRequest, type RunDetail, type RunEvent, type ShowItem } from "./api";
 
 export function RunOutput({
@@ -249,10 +249,10 @@ export function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unkn
         </div>
         <div className="row">
           <button className={req.default !== false ? "primary" : ""} autoFocus={req.default !== false} onClick={() => onAnswer(true)}>
-            Yes
+            <Check size={15} aria-hidden /> Yes
           </button>
           <button className={req.default === false ? "primary" : ""} autoFocus={req.default === false} onClick={() => onAnswer(false)}>
-            No
+            <X size={15} aria-hidden /> No
           </button>
         </div>
       </div>
@@ -317,7 +317,7 @@ export function AskCard({ req, onAnswer }: { req: AskRequest; onAnswer: (v: unkn
           </button>
         )}
         <button className="primary" type="submit">
-          OK
+          <Check size={15} aria-hidden /> OK
         </button>
       </div>
     </form>

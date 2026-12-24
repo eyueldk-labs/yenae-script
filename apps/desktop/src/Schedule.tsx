@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Power, PowerOff } from "lucide-react";
 import { isTauri, type Api, type RunSummary, type Schedule, type Script } from "./api";
 import { ParamForm, fmtValue, labelOf, missing } from "./Form";
 import { STATUS, fmtAgo, fmtCron, fmtEvery, fmtWhen, isLive } from "./fmt";
@@ -113,11 +114,11 @@ export function SchedulePanel({
         </div>
         {on ? (
           <button disabled={busy} onClick={() => save(false, schedule!.params, schedule!.every)}>
-            Turn off
+            <PowerOff size={14} aria-hidden /> Turn off
           </button>
         ) : (
           <button className="primary" disabled={busy || !!script.error || !every.trim() || needs.length > 0} onClick={() => save(true, values)}>
-            Turn on
+            <Power size={14} aria-hidden /> Turn on
           </button>
         )}
       </div>

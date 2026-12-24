@@ -69,8 +69,8 @@ export interface RunSummary {
   startedAt: number;
   endedAt: number | null;
   pendingAsk?: { id: number; request: AskRequest } | null;
-  /** A running script's open windows. */
-  windows?: { label: string; title: string }[];
+  /** A running script's windows (hidden: closed by the person, still there to bring back). */
+  windows?: { label: string; title: string; hidden?: boolean }[];
 }
 
 export type AskRequest =

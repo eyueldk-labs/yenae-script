@@ -563,7 +563,10 @@ export default defineScript({
     engine.ui.fromShell({ t: "hidden", label: open.label });
     await Bun.sleep(1000);
     expect(engine.runs.live.has(run.id)).toBe(true);
-    expect(engine.ui.windows(run.id)).toEqual([{ label: open.label, title: "Bg" }]);
+    expect(engine.ui.windows(run.id)).toEqual([{ label: open.label, title: "Bg", hidden: true }]);
+    // Picking it in the app brings it back.
+    engine.ui.show(open.label);
+    expect((engine.runs.live.get(run.id) as any).windows).toEqual([{ label: open.label, title: "Bg" }]);
     engine.runs.stop(run.id);
     await engine.runs.whenDone(run.id);
     const out = engine.store.getRun(run.id)!.events.filter((e) => e.t === "out").map((e: any) => e.text).join("");

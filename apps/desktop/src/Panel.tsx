@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppWindow, ArrowUp, ChevronLeft, ChevronRight, Ellipsis, Pencil, Square, X } from "lucide-react";
+import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
 import { isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -10,6 +10,7 @@ import { AgentPicker, usePick } from "./AgentPicker";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
 import { Menu, type MenuEntry } from "./Menu";
+import { WindowButton } from "./Home";
 import { Glyph, hueOf } from "./icons";
 import { MOD, SOURCE, STATUS, agentOf, fmtAgo, fmtDur, fmtParams, isLive, lastLabel } from "./fmt";
 import { store } from "./store";
@@ -213,13 +214,13 @@ export function Panel({
   };
 
   const menuItems: MenuEntry[] = [
-    { label: "Edit…", onSelect: () => onEdit() },
+    { label: "Edit…", icon: Pencil, onSelect: () => onEdit() },
     "separator",
-    { label: "Show in folder", onSelect: () => api.reveal(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
+    { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
     { heading: "For developers" },
-    { label: "Open file", onSelect: () => api.open(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
+    { label: "Open file", icon: FileCode, onSelect: () => api.open(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
     "separator",
-    { label: "Delete…", onSelect: onDelete },
+    { label: "Delete…", icon: Trash2, danger: true, onSelect: onDelete },
   ];
 
   const runsOnly = history.filter((h) => h.source !== "agent");
@@ -275,12 +276,12 @@ export function Panel({
                               if (back) setTab("run");
                             }}
                           >
-                            Use these values
+                            <Undo2 size={14} aria-hidden /> Use these values
                           </button>
                         )}
                         {run.status === "failed" && agent && !inputError(run) && (
                           <>
-                            <button onClick={() => fixFailure(run)}>Ask {agent.short} to fix it</button>
+                            <button className="tint" onClick={() => fixFailure(run)}><Sparkles size={14} aria-hidden /> Ask {agent.short} to fix it</button>
                             <span className="muted small">Opens a window where it works on the fix.</span>
                           </>
                         )}
@@ -464,7 +465,7 @@ export function Panel({
                       className="primary"
                       onClick={() => onEdit(`Update this script to the current script API, as described in "Updating old scripts" in AGENTS.md. Keep what it does the same.`)}
                     >
-                      Ask {agent.short} to update it
+                      <Sparkles size={14} aria-hidden /> Ask {agent.short} to update it
                     </button>
                   </div>
                 ) : (
@@ -481,8 +482,8 @@ export function Panel({
                 </details>
                 {agent && (
                   <div className="row wrap after-run">
-                    <button onClick={() => onEdit(`This script doesn't load:\n${script.error}\n\nFind the cause and fix it.`)}>
-                      Ask {agent.short} to fix it
+                    <button className="tint" onClick={() => onEdit(`This script doesn't load:\n${script.error}\n\nFind the cause and fix it.`)}>
+                      <Sparkles size={14} aria-hidden /> Ask {agent.short} to fix it
                     </button>
                     <span className="muted small">Opens a window where it works on the fix.</span>
                   </div>
@@ -510,20 +511,18 @@ export function Panel({
                     {SOURCE[live.source] ? ` · ${SOURCE[live.source]}` : ""}
                   </div>
                 </div>
-                <button className="stop small-btn" onClick={() => api.stop(live.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
-                  Stop
+                <button className="act stop" onClick={() => api.stop(live.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
+                  <Square size={11} fill="currentColor" aria-hidden /> Stop
                 </button>
               </div>
             ) : null}
             {live?.windows?.length ? (
-              <div className="row wrap run-windows" aria-label="Its windows">
-                <span className="muted small">{live.windows.length === 1 ? "Its window:" : "Its windows:"}</span>
+              <section className="run-windows" aria-label="Windows">
+                <h3>{live.windows.length === 1 ? "Window" : "Windows"}</h3>
                 {live.windows.map((w) => (
-                  <button key={w.label} className="small-btn" title="Bring it forward" onClick={() => api.showWindow(w.label).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
-                    <AppWindow size={14} aria-hidden /> {w.title}
-                  </button>
+                  <WindowButton key={w.label} window={w} onShow={() => api.showWindow(w.label).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
                 ))}
-              </div>
+              </section>
             ) : null}
             {live ? null : (
               <>
@@ -555,8 +554,8 @@ export function Panel({
                   !script.error && <p className="muted small">Nothing to fill in.</p>
                 )}
                 <div className="actions">
-                  <button ref={runButton} className="primary run-btn" onClick={() => start()} disabled={!!script.error} aria-keyshortcuts="Control+Enter" title={`Run (${MOD}+Enter)`}>
-                    Run now
+                  <button ref={runButton} className="run-btn" onClick={() => start()} disabled={!!script.error} aria-keyshortcuts="Control+Enter" title={`Run (${MOD}+Enter)`}>
+                    <Play size={14} fill="currentColor" aria-hidden /> Run now
                   </button>
                   {missing(script.params, values).length > 0 ? (
                     <span className="muted small">

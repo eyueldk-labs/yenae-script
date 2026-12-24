@@ -8,10 +8,17 @@ import { ensureInstalled } from "./install";
 import { flushText, userMessage, type Agent, type ParseState } from "./agents";
 import type { Ui } from "./ui";
 
+/** A window of a running script; `hidden` when it was closed but keeps running in the background. */
+export interface RunWindow {
+  label: string;
+  title: string;
+  hidden?: boolean;
+}
+
 export interface LiveRun extends RunSummary {
   events: RunEvent[];
   /** The script's open windows (the app lists them, so each can be brought forward). */
-  windows?: { label: string; title: string }[];
+  windows?: RunWindow[];
   /** Open question from the script, if it is waiting. */
   pendingAsk: { id: number; request: unknown } | null;
 }
@@ -270,7 +277,7 @@ export class Runs {
   }
 
   /** A run's windows changed: the app's list of them follows. */
-  setWindows(runId: string, windows: { label: string; title: string }[]) {
+  setWindows(runId: string, windows: RunWindow[]) {
     const run = this.live.get(runId);
     if (!run) return;
     run.windows = windows;

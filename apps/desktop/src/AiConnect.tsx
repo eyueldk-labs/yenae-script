@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Plug } from "lucide-react";
 import type { Api } from "./api";
 
 export interface AiClient {
@@ -45,7 +45,7 @@ export function AiConnect({ api, mcpUrl }: { api: Api; mcpUrl: string }) {
         ) : c.found && c.canConnect ? (
           <button
             type="button"
-            className="small-btn"
+            className="small-btn tint"
             disabled={busy === c.id}
             onClick={async () => {
               setBusy(c.id);
@@ -60,6 +60,7 @@ export function AiConnect({ api, mcpUrl }: { api: Api; mcpUrl: string }) {
               }
             }}
           >
+            <Plug size={14} aria-hidden />
             {busy === c.id ? "Connecting…" : "Connect"}
           </button>
         ) : null}
@@ -125,6 +126,7 @@ function CodeBox({ code, token }: { code: string; token: string }) {
           })
         }
       >
+        {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
         {copied ? "Copied" : "Copy"}
       </button>
     </div>

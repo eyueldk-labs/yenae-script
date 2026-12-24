@@ -1,19 +1,19 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Clock, Ellipsis } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, MessageCircleQuestion, Pencil, Play, Settings2, Square, Trash2 } from "lucide-react";
 import type { Api, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
 import { Glyph, hueOf } from "./icons";
 import { Menu, type MenuEntry } from "./Menu";
-import { defaults, fmtValue, labelOf, splitUnit, startValues } from "./Form";
+import { defaults, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
 import { fmtAgo, fmtEvery, fmtEveryShort, lastLabel, isLive } from "./fmt";
 
 type Badge = { kind: "failed" | "waiting" | "running" | "error"; text: string } | null;
 
 
-/** What a tile's corner says, most urgent first. */
+/** What a card's status says, most urgent first. */
 export function badgeOf(script: Script, state: State, runs: Record<string, RunDetail>): Badge {
   const live = Object.values(runs).find((r) => r.script === script.id && isLive(r));
   if (live?.status === "waiting") return { kind: "waiting", text: "Needs your answer" };
-  if (live) return { kind: "running", text: live.source === "agent" ? `${live.params.agent ?? "AI"} is writing it` : state.alwaysOn.includes(script.id) ? "Always on" : "Running now" };
+  if (live) return { kind: "running", text: live.source === "agent" ? `${live.params.agent ?? "AI"} is writing it` : state.alwaysOn.includes(script.id) ? "Always on" : "Running" };
   if (state.alwaysOn.includes(script.id) && !script.error) return { kind: "running", text: "Always on · starting again" };
   const sched = state.schedules.find((s) => s.script === script.id && s.enabled);
   const last = sched?.last ? (runs[sched.last.id] ?? sched.last) : null;
@@ -41,6 +41,7 @@ export function Home({
   onRun,
   onEdit,
   onDelete,
+  onError,
   query,
   onClearSearch,
 }: {
@@ -48,10 +49,11 @@ export function Home({
   state: State;
   runs: Record<string, RunDetail>;
   selected: string | null;
-  onOpen: (id: string, focus: boolean) => void;
+  onOpen: (id: string, focus: boolean, run?: string) => void;
   onRun: (id: string) => void;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
+  onError: (e: Error) => void;
   query: string;
   onClearSearch: () => void;
 }) {
@@ -85,84 +87,97 @@ export function Home({
   const scriptMenu = (id: string): MenuEntry[] => {
     const s = byId.get(id)!;
     return [
-      { label: "Open", onSelect: () => onOpen(id, true) },
-      { label: state.lastRuns[id] ? "Run again" : "Run", hint: Object.keys(s.params).length ? "same values" : "", onSelect: () => onRun(id), disabled: !!s.error },
-      { label: "Edit…", onSelect: () => onEdit(id) },
+      { label: "Open", icon: ExternalLink, onSelect: () => onOpen(id, true) },
+      { label: state.lastRuns[id] ? "Run again" : "Run", icon: Play, hint: Object.keys(s.params).length ? "same values" : "", onSelect: () => onRun(id), disabled: !!s.error },
+      { label: "Edit…", icon: Pencil, onSelect: () => onEdit(id) },
       "separator",
-      { label: "Show in folder", onSelect: () => api.reveal(id).catch(() => {}) },
+      { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(id).catch(() => {}) },
       { heading: "For developers" },
-      { label: "Open file", onSelect: () => api.open(id).catch(() => {}) },
+      { label: "Open file", icon: FileCode, onSelect: () => api.open(id).catch(() => {}) },
       "separator",
-      { label: "Delete…", onSelect: () => onDelete(id) },
+      { label: "Delete…", icon: Trash2, danger: true, onSelect: () => onDelete(id) },
     ];
   };
 
-  // ---- tiles ----
-  const scriptTile = (id: string, where: string, meta?: string) => {
+  // ---- cards ----
+  const card = (id: string, where: string, meta?: string) => {
     const s = byId.get(id);
     if (!s) return null;
     const b = badge(s);
     const sched = state.schedules.find((x) => x.script === id && x.enabled);
+    const live = Object.values(runs).find((r) => r.script === id && isLive(r));
+    // What it will really run with: the form's values (last run or last typed).
+    const values = startValues(s, state.lastRuns[id]).values;
     return (
-      // The card is a container: one big button opens the script, and a menu button sits
-      // in its corner (shown on hover or focus, and on touch screens).
+      // One big button opens the script; what you can do with it sits in the corner, and its
+      // windows in a tray at the bottom.
       <div
         key={`${where}:${id}`}
-        className={`card ${selected === id ? "sel" : ""} ${b?.kind === "running" ? "is-running" : ""}`}
+        className={`card ${selected === id ? "sel" : ""}`}
         style={{ viewTransitionName: where === "results" ? undefined : `c-${id.replace(/[^a-zA-Z0-9_-]/g, "_")}` }}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY, id });
         }}
       >
-        <button
-          className="card-main"
-          data-tile
-          data-id={id}
-          data-where={where}
-          aria-label={[s.name, b?.text, sched ? `runs ${fmtEvery(sched.every)}` : ""].filter(Boolean).join(", ")}
-          aria-description={s.description}
-          aria-current={selected === id ? "true" : undefined}
-          onClick={(e) => onOpen(id, e.detail === 0)}
-          onKeyDown={(e) => {
-            if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
-              e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu({ x: r.left + 20, y: r.bottom, id });
-            } else tileKeys(e);
-          }}
-        >
-          <span className="card-top">
-            <span className={`tile-icon hue-${hueOf(s.id)}`}>
-              <Glyph script={s} size={17} />
-            </span>
-            <span className="card-name">{s.name}</span>
-          </span>
-          <span className="card-sub">{[meta, s.description ?? asksFor(s)].filter(Boolean).join(" · ")}</span>
-          <CardFoot
-            script={s}
-            // The values it will really run with: the schedule's, or the form's (last run or last typed).
-            values={sched ? { ...defaults(s.params), ...sched.params } : startValues(s, state.lastRuns[id]).values}
-            last={last(id)}
-            every={sched?.every}
-            badge={b}
-          />
-        </button>
-        {b?.kind === "running" && <span className="run-bar" aria-hidden />}
-        <span className="card-actions">
+        <div className="card-body">
           <button
-            className="ib"
-            title="More"
-            aria-label={`More for ${s.name}`}
-            aria-haspopup="menu"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu({ x: r.right - 200, y: r.bottom + 4, id });
+            className="card-main"
+            data-tile
+            data-id={id}
+            data-where={where}
+            aria-label={[s.name, b?.text, sched ? `runs ${fmtEvery(sched.every)}` : ""].filter(Boolean).join(", ")}
+            aria-description={s.description}
+            aria-current={selected === id ? "true" : undefined}
+            onClick={(e) => onOpen(id, e.detail === 0)}
+            onKeyDown={(e) => {
+              if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+                e.preventDefault();
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.left + 20, y: r.bottom, id });
+              } else tileKeys(e);
             }}
           >
-            <Ellipsis size={16} aria-hidden />
+            <span className={`tile-icon hue-${hueOf(s.id)}`}>
+              <Glyph script={s} size={18} />
+            </span>
+            <span className="card-name">{s.name}</span>
+            <span className="card-sub">{[meta, s.description ?? asksFor(s)].filter(Boolean).join(" · ")}</span>
+            <CardStatus script={s} values={values} last={last(id)} every={sched?.every} badge={b} />
           </button>
-        </span>
+          <div className="card-actions">
+            <button
+              className="ib more-btn"
+              title="More"
+              aria-label={`More for ${s.name}`}
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setMenu({ x: r.right - 200, y: r.bottom + 4, id });
+              }}
+            >
+              <Ellipsis size={16} aria-hidden />
+            </button>
+            <CardAction
+              script={s}
+              live={live}
+              alwaysOn={state.alwaysOn.includes(id)}
+              values={values}
+              onRun={() => onRun(id)}
+              onStop={(run) => api.stop(run).catch(onError)}
+              onShow={(run) => onOpen(id, true, run)}
+            />
+          </div>
+        </div>
+        {!!live?.windows?.length && (
+          <ul className="card-windows" aria-label={`Windows of ${s.name}`}>
+            {live.windows.map((w) => (
+              <li key={w.label}>
+                <WindowButton window={w} onShow={() => api.showWindow(w.label).catch(onError)} />
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     );
   };
@@ -196,6 +211,17 @@ export function Home({
   const noScripts = state.scripts.length === 0;
   const cols = useColumns(root);
 
+  // What is on comes first; then packages of two or more, and the single scripts together.
+  const on = useOnNow(state, runs);
+  const several = (p: { scripts: Script[] }) => p.scripts.length > 1;
+  const off = (scripts: Script[]) => scripts.filter((s) => !on.has(s.id));
+  const groups = packages.filter(several).map((p) => ({ ...p, scripts: off(p.scripts) }));
+  const sections = [
+    { id: "@on", name: "On now", scripts: [...on].map((id) => byId.get(id)!) },
+    ...groups,
+    { id: "@other", name: groups.length || on.size ? "Other scripts" : "Scripts", scripts: off(packages.filter((p) => !several(p)).flatMap((p) => p.scripts)) },
+  ].filter((s) => s.scripts.length);
+
   return (
     <div ref={root} className="home">
       {noScripts ? (
@@ -205,7 +231,7 @@ export function Home({
         </div>
       ) : words.length ? (
         <section aria-label="Search results">
-          <h2 className="sec">
+          <h2 className="pack-name">
             {results.length} result{results.length === 1 ? "" : "s"}
           </h2>
           {results.length === 0 ? (
@@ -215,24 +241,21 @@ export function Home({
             </div>
           ) : (
             <div className="tiles" data-tiles>
-              {results.map((s) => scriptTile(s.id, "results", pkgName(s.id) ? `in ${pkgName(s.id)}` : undefined))}
+              {results.map((s) => card(s.id, "results", pkgName(s.id) ? `in ${pkgName(s.id)}` : undefined))}
             </div>
           )}
         </section>
       ) : (
-        // Packages share one grid: each takes as many columns as it has scripts (up to a full
-        // row), so packages with one or two scripts sit side by side instead of a row each.
+        // Sections share one grid: each takes as many columns as it has scripts (up to a full
+        // row), so small ones sit side by side instead of a row each. What is on has its own row.
         <div className="packs" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
-          {packages.map((p) => {
-            const span = Math.min(p.scripts.length, cols);
+          {sections.map((p) => {
+            const span = p.id === "@on" ? cols : Math.min(p.scripts.length, cols);
             return (
               <section key={p.id} className="pack" aria-label={p.name} style={{ gridColumn: `span ${span}` }}>
-                <h2 className="pack-name">
-                  <span className="pack-title">{p.name}</span>
-                  {p.scripts.length > 1 && <span className="pack-count">{p.scripts.length}</span>}
-                </h2>
+                <h2 className="pack-name">{p.name}</h2>
                 <div className="tiles" data-tiles style={{ gridTemplateColumns: `repeat(${span}, minmax(0, 1fr))` }}>
-                  {p.scripts.map((s) => scriptTile(s.id, p.id))}
+                  {p.scripts.map((s) => card(s.id, "home"))}
                 </div>
               </section>
             );
@@ -250,6 +273,95 @@ export function Home({
         />
       )}
     </div>
+  );
+}
+
+/** A run counts as "on" once it has lasted this long, so quick ones don't make cards jump about. */
+const ON_AFTER = 3000;
+
+/** Scripts that are on: kept on, waiting for an answer, with a window open, or running for a while. */
+function useOnNow(state: State, runs: Record<string, RunDetail>) {
+  const [, again] = useState(0);
+  const known = new Set(state.scripts.map((s) => s.id));
+  const live = Object.values(runs).filter((r) => isLive(r) && known.has(r.script));
+  // Look again when the next one has lasted long enough.
+  const due = Math.min(...live.map((r) => r.startedAt + ON_AFTER).filter((t) => t > Date.now()));
+  useEffect(() => {
+    if (!Number.isFinite(due)) return;
+    const t = setTimeout(() => again((n) => n + 1), due - Date.now() + 50);
+    return () => clearTimeout(t);
+  }, [due]);
+  // Those waiting for an answer come first.
+  return new Set([
+    ...live.filter((r) => r.status === "waiting").map((r) => r.script),
+    ...state.alwaysOn.filter((id) => known.has(id)),
+    ...live.filter((r) => r.windows?.length || Date.now() - r.startedAt >= ON_AFTER).map((r) => r.script),
+  ]);
+}
+
+/** One of a script's windows: click to bring it to the front (or back, if it was hidden). */
+export function WindowButton({ window: w, onShow }: { window: { title: string; hidden?: boolean }; onShow: () => void }) {
+  return (
+    <button className="win-btn" title={w.hidden ? "Hidden, still running. Click to show it." : "Bring it to the front"} onClick={onShow}>
+      <AppWindow size={15} aria-hidden />
+      <span className="win-title">{w.title}</span>
+      {w.hidden && <span className="win-hidden">Hidden</span>}
+      <ArrowUpRight size={15} className="win-go" aria-hidden />
+    </button>
+  );
+}
+
+/** The one thing to do with a script now, coloured by what it does: green runs, red stops, amber needs you. */
+function CardAction({
+  script,
+  live,
+  alwaysOn,
+  values,
+  onRun,
+  onStop,
+  onShow,
+}: {
+  script: Script;
+  live?: RunDetail;
+  alwaysOn: boolean;
+  values: Record<string, unknown>;
+  onRun: () => void;
+  onStop: (run: string) => void;
+  onShow: (run?: string) => void;
+}) {
+  if (live?.status === "waiting")
+    return (
+      <button className="act answer" aria-label={`Answer ${script.name}`} onClick={() => onShow(live.id)}>
+        <MessageCircleQuestion size={14} aria-hidden /> Answer
+      </button>
+    );
+  if (live?.source === "agent")
+    return (
+      <button className="act open" aria-label={`Watch the change to ${script.name}`} onClick={() => onShow(live.id)}>
+        <Eye size={14} aria-hidden /> Watch
+      </button>
+    );
+  if (live)
+    return (
+      <button className="act stop" aria-label={`Stop ${script.name}`} title={alwaysOn ? "Stop, and turn off Always on" : "Stop"} onClick={() => onStop(live.id)}>
+        <Square size={11} fill="currentColor" aria-hidden /> Stop
+      </button>
+    );
+  if (script.error) return null;
+  if (missing(script.params, values).length)
+    return (
+      <button className="act open" aria-label={`Set up ${script.name}`} onClick={() => onShow()}>
+        <Settings2 size={14} aria-hidden /> Set up
+      </button>
+    );
+  const using = Object.entries(script.params)
+    .map(([k, p]) => ({ name: labelOf(k, p), value: shortValue(p, values[k]) }))
+    .filter((x) => x.value)
+    .map((x) => `${x.name}: ${x.value}`);
+  return (
+    <button className="act run" aria-label={`Run ${script.name}`} title={using.length ? `Run with ${using.join(", ")}` : "Run"} onClick={onRun}>
+      <Play size={12} fill="currentColor" aria-hidden /> Run
+    </button>
   );
 }
 
@@ -274,7 +386,6 @@ function useColumns(root: React.RefObject<HTMLDivElement | null>) {
   return cols;
 }
 
-/** One input as a chip: its label and the value it will run with ("Times 2", "Folder ext2"), or "not set". */
 /** A value in a few characters: a web address reads as the file or site it points at ("missing.zip"). */
 function shortValue(spec: ParamSpec, value: unknown) {
   if (value === undefined || value === "" || value === null) return "";
@@ -288,21 +399,6 @@ function shortValue(spec: ParamSpec, value: unknown) {
   return fmtValue(spec, value);
 }
 
-function InputChip({ name, spec, value }: { name: string; spec: ParamSpec; value: unknown }) {
-  const empty = value === undefined || value === "" || value === null;
-  const url = typeof value === "string" && /^https?:\/\//.test(value);
-  // "Older than (days)" with 30 reads "Older than 30 days".
-  const { name: key, unit } = splitUnit(labelOf(name, spec));
-  const full = shortValue(spec, value) + (unit && !empty ? ` ${unit}` : "");
-  const shown = full.length > 14 ? `${full.slice(0, 13)}…` : full;
-  return (
-    <span className={`chip ${empty ? "unset" : ""}`} title={[url ? String(value) : full, spec.description].filter(Boolean).join(". ")}>
-      <span className="chip-key">{key}</span>
-      <span className="chip-val">{empty ? (spec.optional ? "optional" : "not set") : shown}</span>
-    </span>
-  );
-}
-
 /** "Asks for Folder and Pattern", for a script with no description. */
 function asksFor(s: Script) {
   const names = Object.entries(s.params).map(([k, p]) => labelOf(k, p));
@@ -310,71 +406,30 @@ function asksFor(s: Script) {
   return `Asks for ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`}`;
 }
 
-/** The bottom of a card: two inputs (then "+2 more"), then one line every card has: how it is doing, and its schedule. */
-function CardFoot({ script, values, last, every, badge }: { script: Script; values: Record<string, unknown>; last: RunSummary | null; every?: string; badge: Badge }) {
-  const all = Object.entries(script.params);
-  const empty = (k: string) => values[k] === "" || values[k] === undefined || values[k] === null;
-  // Inputs that still need a value are said once, in the status line ("Needs setup: File").
-  const unset = all.filter(([k, p]) => empty(k) && !p.optional && p.kind !== "boolean");
-  const params = all.filter(([k]) => !empty(k));
-  const rest = params.slice(2);
+/** The last line of a card: how it is doing, and its schedule. */
+function CardStatus({ script, values, last, every, badge }: { script: Script; values: Record<string, unknown>; last: RunSummary | null; every?: string; badge: Badge }) {
+  const unset = missing(script.params, values);
   const done = last && !isLive(last) ? last : null;
-  // Status is a dot and a few words, the same on every card; the strip at the top is the loud one.
   const status = badge
-    ? { kind: badge.kind === "error" ? "failed" : badge.kind, text: badge.kind === "waiting" ? "Waiting for your answer" : badge.text }
+    ? { kind: badge.kind === "error" ? "failed" : badge.kind, text: badge.text }
     : unset.length
-      ? { kind: "waiting", text: `Needs setup: ${unset.map(([k, p]) => splitUnit(labelOf(k, p)).name).join(", ")}` }
+      ? { kind: "idle", text: `Needs ${unset.map((k) => splitUnit(labelOf(k, script.params[k]!)).name).join(", ")}` }
       : done
-        ? { kind: done.status === "ok" ? "ok" : "idle", text: lastLabel(done) }
+        ? { kind: done.status === "stopped" ? "idle" : done.status, text: lastLabel(done) }
         : { kind: "idle", text: "Not run yet" };
   return (
-    <>
-      {params.length > 0 && (
-        <span className="card-foot">
-          {/* Two chips on a roomy card, one on a narrow one (the card's own width decides). */}
-          {params.slice(0, 2).map(([k, p], i) => (
-            <span key={k} className={i === 1 ? "second" : ""}>
-              <InputChip name={k} spec={p} value={values[k]} />
-            </span>
-          ))}
-          {rest.length > 0 && (
-            <span className="chip more wide-only" title={rest.map(([k, p]) => labelOf(k, p)).join(", ")}>
-              +{rest.length} more
-            </span>
-          )}
-          {params.length > 1 && (
-            <span className="chip more narrow-only" title={params.slice(1).map(([k, p]) => labelOf(k, p)).join(", ")}>
-              +{params.length - 1} more
-            </span>
-          )}
-        </span>
-      )}
-      {/* At phone width the chips give way to one line of values. */}
-      {params.length > 0 && (
-        <span className="card-vals">
-          {params
-            .slice(0, 2)
-            .map(([k, p]) => {
-              const { name: key, unit } = splitUnit(labelOf(k, p));
-              const v = shortValue(p, values[k]);
-              return `${key} ${unit ? `${v} ${unit}` : v}`;
-            })
-            .join(" · ")}
-        </span>
-      )}
-      <span className={`card-last status-${status.kind} ${done && Date.now() - (done.endedAt ?? 0) < 8000 ? "fresh" : ""}`} key={done?.id}>
-        <span className={`dot ${status.kind}`} aria-hidden />
-        <span className="card-status" title={done ? new Date(done.startedAt).toLocaleString() : undefined}>
-          {status.text}
-        </span>
-        {every && (
-          <span className="every-tag" title={`Runs ${fmtEvery(every)}`}>
-            <Clock size={12} aria-hidden />
-            <span className="every-text">{fmtEveryShort(every)}</span>
-          </span>
-        )}
+    <span className={`card-last status-${status.kind} ${done && Date.now() - (done.endedAt ?? 0) < 8000 ? "fresh" : ""}`} key={done?.id}>
+      <span className={`dot ${status.kind}`} aria-hidden />
+      <span className="card-status" title={done ? new Date(done.startedAt).toLocaleString() : undefined}>
+        {status.text}
       </span>
-    </>
+      {every && (
+        <span className="every-tag" title={`Runs ${fmtEvery(every)}`}>
+          <Clock size={12} aria-hidden />
+          <span className="every-text">{fmtEveryShort(every)}</span>
+        </span>
+      )}
+    </span>
   );
 }
 
