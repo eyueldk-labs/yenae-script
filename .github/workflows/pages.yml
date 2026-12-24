@@ -15,22 +15,12 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false # a deploy is never cut off halfway
 
 jobs:
-  # Where the deploy runs: RelayRunner's runner order (auto routing, a 2-CPU Linux job).
-  relay-deploy:
-    # RelayRunner's gateway claims this job: give it a token that can do nothing.
-    permissions: {}
-    uses: relayrunner/actions/.github/workflows/relay.yml@e91f44aa4bb37a245f47c5b3fe93d2a429fd73b1 # v1.5.0
-    with:
-      os: linux
-      arch: x64
-      cpus: 2
-
   deploy:
-    needs: relay-deploy
-    runs-on: ${{ needs.relay-deploy.outputs.runner }}
+    runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
+    timeout-minutes: 10
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
