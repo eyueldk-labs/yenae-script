@@ -78,6 +78,8 @@ export function SchedulePanel({
   const isPreset = presets.some(([v]) => v === every.trim());
   const [custom, setCustom] = useState(!isPreset);
   const cron = custom ? fmtCron(every) : null;
+  // fmtEvery gives back what it can't read: then there's nothing to promise yet.
+  const readable = fmtEvery(every) !== every;
   const pickEvery = (v: string) => {
     if (v === "custom") return setCustom(true);
     setCustom(false);
@@ -152,7 +154,7 @@ export function SchedulePanel({
           )}
         </div>
         {custom && <div className="hint">{cron ? `Runs ${cron}.` : "An interval (30s, 10m, 2h, 1d) or a cron (0 9 * * 1-5)."}</div>}
-        {!on && (
+        {!on && (needs.length > 0 || readable) && (
           <div className={`hint ${needs.length ? "bad" : ""}`}>
             {needs.length
               ? `Fill in ${needs.map((k) => labelOf(k, script.params[k]!)).join(", ")} on the Run tab first.`

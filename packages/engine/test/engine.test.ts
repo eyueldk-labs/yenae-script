@@ -142,7 +142,7 @@ test("a cron waits for its time, runs when it is due, and then waits for the nex
 
   expect(() => engine.setSchedule("p#hi", "0 25 * * *", {}, true)).toThrow("Can't read cron");
   expect(engine.store.schedules().find((s) => s.script === "p#hi")!.every).toBe(cron);
-  engine.setSchedule("p#hi", cron, {}, false);
+  expect(engine.setSchedule("p#hi", "unreadable", {}, false)).toMatchObject({ enabled: false, nextRun: null });
 }, 30_000);
 
 test("state carries each script's last run", () => {

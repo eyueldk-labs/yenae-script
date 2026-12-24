@@ -41,7 +41,8 @@ export class Scheduler {
   }
 
   set(script: string, every: string, params: Record<string, unknown>, enabled: boolean): ScheduleRow {
-    const next = nextTime(every, Date.now());
+    // Turning off always works, even when `every` can't be read.
+    const next = enabled ? nextTime(every, Date.now()) : null;
     const prev = this.store.schedules().find((s) => s.script === script);
     const wasOn = prev?.enabled && prev.every === every;
     const row: ScheduleRow = {
