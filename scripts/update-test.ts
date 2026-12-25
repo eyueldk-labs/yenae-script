@@ -91,6 +91,7 @@ const beat = (from: string) => appendFileSync(${JSON.stringify(beats)}, JSON.str
 export default defineScript({ name: "Beat", async run() {
   setInterval(() => { beat("script"); console.log("beat"); }, 100);
   await window({ html: "./small.html", title: "Minimized window" });
+  await window({ html: "./small.html", title: "Maximized window" });
   await window({ html: "./beat.html", title: "Beat window", size: [320, 240], state: {}, api: { seen: (view: string) => beat(view) } });
 } });\n`,
 );
@@ -104,6 +105,8 @@ const user32 =
   dlopen("user32.dll", {
     FindWindowW: { args: ["ptr", "ptr"], returns: "u64" },
     IsIconic: { args: ["u64"], returns: "i32" },
+    IsZoomed: { args: ["u64"], returns: "i32" },
+    GetWindowTextW: { args: ["u64", "ptr", "i32"], returns: "i32" },
     IsWindowVisible: { args: ["u64"], returns: "i32" },
     ShowWindow: { args: ["u64", "i32"], returns: "i32" },
     GetForegroundWindow: { args: [], returns: "u64" },
@@ -112,13 +115,21 @@ function find(title: string) {
   if (!user32) throw new Error("Windows only");
   return { user32, hwnd: user32.FindWindowW(null, ptr(Buffer.from(title + "\0", "utf16le"))) };
 }
-function minimize(title: string) {
+const MINIMIZE = 6;
+const MAXIMIZE = 3;
+function show(title: string, how: number) {
   const { user32, hwnd } = find(title);
-  user32.ShowWindow(hwnd, 6);
+  user32.ShowWindow(hwnd, how);
+}
+/** The title of the window the person is in. */
+function inFront() {
+  const { user32 } = find("");
+  const text = Buffer.alloc(512);
+  return text.toString("utf16le", 0, 2 * user32.GetWindowTextW(user32.GetForegroundWindow(), ptr(text), 256));
 }
 function look(title: string) {
   const { user32, hwnd } = find(title);
-  return { open: !!hwnd, visible: !!user32.IsWindowVisible(hwnd), minimized: !!user32.IsIconic(hwnd), inFront: !!hwnd && hwnd === user32.GetForegroundWindow() };
+  return { open: !!hwnd, visible: !!user32.IsWindowVisible(hwnd), minimized: !!user32.IsIconic(hwnd), maximized: !!user32.IsZoomed(hwnd) };
 }
 
 interface Beat {
@@ -183,18 +194,23 @@ try {
   console.log(`ok: small update. ${checkBeats(start, pid)}`);
 
   if (full) {
-    minimize("Minimized window");
+    show("Maximized window", MAXIMIZE);
+    show("Minimized window", MINIMIZE);
     await until("a window is minimized", () => look("Minimized window").minimized, 10);
-    const before = { beat: look("Beat window"), small: look("Minimized window") };
-    console.log("before:", before);
+    await until("a window is maximized", () => look("Maximized window").maximized, 10);
     // The person is in another program when the update comes.
     const other = Bun.spawn(["notepad.exe"]);
-    await until("another program is in front", () => !look("Beat window").inFront, 20);
+    await until("another program is in front", () => /notepad/i.test(inFront()), 20);
     const titles = new Set<string>();
-    const watching = setInterval(() => {
-      const p = Bun.spawnSync(["powershell", "-NoProfile", "-Command", "Get-Process | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle"]);
-      for (const t of p.stdout.toString().split(/\r?\n/)) if (t.trim()) titles.add(t.trim());
+    const watching = setInterval(async () => {
+      const p = Bun.spawn(["powershell", "-NoProfile", "-Command", "Get-Process | Where-Object MainWindowTitle | ForEach-Object MainWindowTitle"]);
+      for (const t of (await new Response(p.stdout).text()).split(/\r?\n/)) if (t.trim()) titles.add(t.trim());
     }, 1000);
+    const fronts: string[] = [];
+    const watchingFront = setInterval(() => {
+      const title = inFront();
+      if (title !== fronts.at(-1)) fronts.push(title);
+    }, 20);
     offered.full = true;
     await until("the app goes, for the installer", () => app.exitCode !== null, 180);
     after = Date.now();
@@ -202,12 +218,16 @@ try {
     console.log(`the window was back ${Date.now() - after} ms after the app went`);
     if (back === view) throw new Error("The window can't have outlived the app.");
     await until("the new engine has the run", () => running(id));
-    clearInterval(watching);
     await Bun.sleep(2000);
-    const now = { beat: look("Beat window"), small: look("Minimized window") };
+    clearInterval(watching);
+    clearInterval(watchingFront);
+    const now = { beat: look("Beat window"), small: look("Minimized window"), large: look("Maximized window") };
     console.log("after:", now);
-    if (!now.beat.visible || now.beat.minimized || now.beat.inFront) throw new Error("The script's window didn't come back quietly.");
+    console.log("in front, in turn:", fronts);
+    if (!/notepad/i.test(inFront())) throw new Error("The update took the person out of their program.");
+    if (!now.beat.visible || now.beat.minimized) throw new Error("The script's window didn't come back.");
     if (!now.small.minimized || !now.small.visible) throw new Error("The minimized window didn't come back minimized.");
+    if (!now.large.visible || !now.large.maximized) throw new Error("The maximized window didn't come back maximized.");
     other.kill();
     console.log("windows seen:", [...titles]);
     if ([...titles].some((t) => /setup|install/i.test(t))) throw new Error("The installer showed a window.");

@@ -355,6 +355,7 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
         b = if minimized { b.center() } else { b.position(n("x"), n("y")).inner_size(n("width"), n("height")) };
         b = b.maximized(p.get("maximized").and_then(Value::as_bool).unwrap_or(false));
     }
+    let front = in_front();
     let w = match b.build() {
         Ok(w) => w,
         Err(e) => {
@@ -364,8 +365,9 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
     };
     if let Some(p) = place_before {
         if visible && p.get("minimized").and_then(Value::as_bool).unwrap_or(false) {
-            let _ = w.minimize();
+            minimize_quietly(&w);
         }
+        give_back_front(&w, front);
         return Ok(());
     }
     place(app, &w, opts.get("at").unwrap_or(&json!("center")), Some(size));
@@ -375,6 +377,41 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Minimizes a window. Windows' usual way also brings the next window to the front, which could
+/// be another one just reopened.
+#[cfg(windows)]
+fn minimize_quietly(w: &WebviewWindow) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMINNOACTIVE};
+    if let Ok(hwnd) = w.hwnd() {
+        unsafe { ShowWindow(hwnd.0, SW_SHOWMINNOACTIVE) };
+    }
+}
+#[cfg(not(windows))]
+fn minimize_quietly(w: &WebviewWindow) {
+    let _ = w.minimize();
+}
+
+/// The window the person is in, whichever program it belongs to.
+#[cfg(windows)]
+fn in_front() -> isize {
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() as isize }
+}
+#[cfg(not(windows))]
+fn in_front() -> isize {
+    0
+}
+
+/// Windows can't open a window maximized without bringing it to the front: hands that back.
+#[cfg(windows)]
+fn give_back_front(w: &WebviewWindow, before: isize) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    if before != 0 && w.hwnd().is_ok_and(|h| h.0 as isize == in_front()) {
+        unsafe { SetForegroundWindow(before as _) };
+    }
+}
+#[cfg(not(windows))]
+fn give_back_front(_: &WebviewWindow, _: isize) {}
 
 fn pair(v: &Value, key: &str) -> Option<(f64, f64)> {
     let a = v.get(key)?.as_array()?;
