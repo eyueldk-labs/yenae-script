@@ -246,6 +246,10 @@ impl Updates {
         self.st.lock().unwrap().active.as_ref().map(|v| self.root.join(v).join("engine"))
     }
 
+    pub fn is_ui_ready(&self) -> bool {
+        self.ui_ready.load(Ordering::SeqCst)
+    }
+
     pub fn mark_ui_ready(&self) {
         self.ui_ready.store(true, Ordering::SeqCst);
     }

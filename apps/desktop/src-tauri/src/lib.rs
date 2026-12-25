@@ -519,7 +519,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !widgets::wanted(app, &args, engine_info_value(app).is_some()) {
+            if !widgets::wanted(app, &args, app.state::<Updates>().is_ui_ready()) {
                 show_main(app);
             }
         }))

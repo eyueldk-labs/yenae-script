@@ -114,7 +114,10 @@ fn handle(app: &AppHandle, msg: &Value) -> Result<(), String> {
             }
             Ok(())
         }
-        "window.focus" => widgets::reveal(app, label).map_err(err),
+        "window.focus" => {
+            let _ = widgets::reveal(app, label);
+            Ok(())
+        }
         "window.close" => {
             forget(app, label);
             if let Some(w) = app.get_webview_window(label) {
@@ -296,7 +299,8 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
             return Ok(());
         }
         apply(app, &w, &opts).map_err(|e| e.to_string())?;
-        return widgets::reveal(app, label).map_err(|e| e.to_string());
+        let _ = widgets::reveal(app, label);
+        return Ok(());
     }
     if restoring && crate::closed_meanwhile(app, label) {
         return Ok(());

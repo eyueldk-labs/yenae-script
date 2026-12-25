@@ -1048,6 +1048,9 @@ pub fn ready(app: &AppHandle) {
 /// behind the widget.
 #[tauri::command]
 pub fn widget_menu(app: AppHandle, window: WebviewWindow, label: String) -> Result<(), String> {
+    if !own_frame(&window) || get(&app, &label).is_none() {
+        return Ok(());
+    }
     let now = spot(&app, &label);
     let menu = Menu::new(&app).map_err(|e| e.to_string())?;
     for (to, id, text) in [
