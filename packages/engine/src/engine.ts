@@ -614,10 +614,10 @@ export class Engine {
           .filter((r) => r.params.conversation === conversation)
           .reverse()
       : [];
-    // Still replying: the message goes to that reply.
+    // Still replying: the message goes to that reply (or answers what it asked).
     const current = prev.find((r) => this.runs.live.has(r.id) && !this.runs.live.get(r.id)!.stopping);
     if (current) {
-      this.runs.tell(current.id, text);
+      this.runs.say(current.id, text);
       return { run: current.id, conversation: conversation! };
     }
     // Its own session continues only with the same agent; another gets the recap.

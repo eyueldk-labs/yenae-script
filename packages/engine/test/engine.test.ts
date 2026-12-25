@@ -383,6 +383,10 @@ cat > /dev/null`,
   try {
     const { run } = engine.chat({ harness: "claude" }, "Make a colour picker");
     await until(() => said(run).includes("Working on it."));
+    // A chat message while it waits on a question is the answer, not a new reply.
+    const answer = engine.runs.askFromAgent(run, { kind: "text", message: "Which shape?" } as any);
+    expect(engine.chat({ harness: "claude" }, "Round", run)).toEqual({ run, conversation: run });
+    expect(await answer).toBe("Round");
     engine.runs.say(run, "Make it blue");
     expect((await engine.runs.whenDone(run)).status).toBe("ok");
     const second = JSON.parse(await Bun.file(join(fake.bin, "second.log")).text());
