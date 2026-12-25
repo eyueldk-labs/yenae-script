@@ -1003,7 +1003,10 @@ pub async fn widget_small(app: AppHandle, window: WebviewWindow, label: String, 
 }
 
 #[tauri::command]
-pub fn widgets_close(app: AppHandle) {
+pub fn widgets_close(app: AppHandle, window: WebviewWindow) {
+    if !own_frame(&window) {
+        return;
+    }
     hide_panel(&app);
 }
 

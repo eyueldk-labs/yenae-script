@@ -519,7 +519,9 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if !widgets::wanted(app, &args, app.state::<Updates>().is_ui_ready()) {
+            // Not there yet while the app is still starting.
+            let ready = app.try_state::<Updates>().is_some_and(|u| u.is_ui_ready());
+            if !widgets::wanted(app, &args, ready) {
                 show_main(app);
             }
         }))
