@@ -207,7 +207,7 @@ export function AgentPicker({ api, harnesses, up }: { api: Api; harnesses: Harne
 
   if (!pick || !harness) return null;
   const modelName = pick.model ? (models?.find((m) => m.id === pick.model)?.name ?? pick.model) : null;
-  // The ask box already names the agent, so the button shows the model (else the agent) and effort.
+  // Short, to fit beside the box: the model (else the agent) and effort. The tooltip has it all.
   const label = [modelName ?? harness.short, pick.effort && effortName(pick.effort)].filter(Boolean).join(" · ");
   const full = [harness.name, modelName, pick.effort && `${effortName(pick.effort)} effort`].filter(Boolean).join(", ");
   return (

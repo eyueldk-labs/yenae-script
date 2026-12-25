@@ -47,6 +47,7 @@ export function EditScriptDialog({
   api,
   script,
   harnesses,
+  working,
   initial = "",
   onClose,
   onStarted,
@@ -55,6 +56,8 @@ export function EditScriptDialog({
   api: Api;
   script: { id: string; name: string };
   harnesses: Harness[];
+  /** The agent changing the script right now, if any: a change asked for here goes to it. */
+  working?: string | null;
   /** A change already described (e.g. "This run failed… fix it"). */
   initial?: string;
   onClose: () => void;
@@ -183,8 +186,8 @@ export function EditScriptDialog({
             ask();
           }}
         >
-          <AskInput value={what} onChange={setWhat} autoFocus={!!initial} label={`Describe a change for ${agent.short} to make`} placeholder={`Ask ${agent.short} to change it…`} />
-          <AgentPicker api={api} harnesses={harnesses} />
+          <AskInput value={what} onChange={setWhat} autoFocus={!!initial} label="Describe the change you want" placeholder={working ? "Add to the change in progress…" : "Ask for a change…"} />
+          {!working && <AgentPicker api={api} harnesses={harnesses} />}
           <button className="primary send-btn" type="submit" disabled={!what.trim() || busy} aria-label="Start" title="Start (Enter)">
             <ArrowUp size={17} />
           </button>
@@ -192,6 +195,8 @@ export function EditScriptDialog({
       ) : (
         <p className="muted small edit-ask">To have changes made for you, install an AI coding agent such as Claude Code, Codex or Grok Build.</p>
       )}
+
+      {agent && working && <p className="muted small edit-note">{working} is already changing this script. Send this and it works on both.</p>}
 
       <div className="editor-split">
         <nav className="file-tree" aria-label={`Files of ${pkg?.name ?? "the package"}`}>

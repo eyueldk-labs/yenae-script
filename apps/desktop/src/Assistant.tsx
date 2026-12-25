@@ -96,12 +96,12 @@ export function Assistant({
   };
 
   if (!agent) return null;
-  const invite = matchMedia("(min-width: 480px)").matches ? `Ask ${agent.short} to run, schedule or make a script…` : `Ask ${agent.short} anything…`;
+  const invite = matchMedia("(min-width: 480px)").matches ? "Ask to run, schedule or make a script…" : "Ask anything…";
   if (!open)
     return (
       <button ref={button} className={`ai-btn ${working?.status ?? ""}`} onClick={show}>
         {working ? <span className={`dot ${working.status}`} aria-hidden /> : <Sparkles size={18} aria-hidden />}
-        {!working ? `Ask ${agent.short}` : working.status === "waiting" ? `Answer ${agent.short}` : `${agent.short} is working…`}
+        {!working ? "Ask AI" : working.status === "waiting" ? "AI needs an answer" : "AI is working…"}
       </button>
     );
   return (
@@ -143,7 +143,7 @@ export function Assistant({
           send();
         }}
       >
-        <AskInput value={text} onChange={setText} label={`Ask ${agent.short}`} placeholder={target ? `Tell ${agent.short} more…` : invite} />
+        <AskInput value={text} onChange={setText} label="Ask AI" placeholder={target ? "Add to this…" : invite} />
         <AgentPicker api={api} harnesses={state.harnesses} up />
         {target && !text.trim() ? (
           <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => api.stop(target.id).catch((e) => setErr(e.message))}>
