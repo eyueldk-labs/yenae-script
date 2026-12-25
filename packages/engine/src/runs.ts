@@ -264,7 +264,8 @@ export class Runs {
           } catch {}
         };
         // A program it started can outlive it and hold its output open, so that is read for just a moment more.
-        const drained = proc.exited.then(() => Bun.sleep(DRAIN));
+        let drain: Timer | undefined;
+        const drained = proc.exited.then(() => new Promise<void>((resolve) => (drain = setTimeout(resolve, DRAIN))));
         const lines = async (stream: ReadableStream<Uint8Array>, each: (l: string) => void) => {
           const dec = new TextDecoder();
           let buf = "";
@@ -291,6 +292,7 @@ export class Runs {
           lines(proc.stderr as any, (l) => (errTail = (errTail + l + "\n").slice(-2000))),
         ]);
         const code = await proc.exited;
+        clearTimeout(drain);
         close();
         for (const e of flushText(st)) this.push(run, e);
         if (st.session) session = st.session;
@@ -528,14 +530,18 @@ function killTree(proc: Subprocess) {
     // Kills child processes too; proc.kill() alone would leave them running.
     Bun.spawn(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
   } else {
-    // The agent leads its own process group: a minus sign signals all of it.
-    const signal = (name: NodeJS.Signals) => {
+    // The agent leads its own process group: a minus sign signals all of it. False once all of it has ended.
+    const signal = (name: NodeJS.Signals | 0) => {
       try {
-        process.kill(-proc.pid, name);
-      } catch {} // all of it has ended
+        return process.kill(-proc.pid, name);
+      } catch {
+        return false;
+      }
     };
     signal("SIGTERM");
-    setTimeout(() => signal("SIGKILL"), 3000);
+    const force = setTimeout(() => signal("SIGKILL"), 3000);
+    // With nothing left of it, its number could go to another program: leave that alone.
+    proc.exited.then(() => signal(0) || clearTimeout(force));
   }
 }
 

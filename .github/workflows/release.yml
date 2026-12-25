@@ -75,7 +75,9 @@ jobs:
           if [ "$head" != "$RUN_SHA" ]; then
             echo "main has moved on; the newer commit's checks release it."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          last=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+          # The newest release, or nothing before the first. GitHub sometimes answers with an error, so it is asked again.
+          latest() { gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""'; }
+          last=$(latest) || { sleep 10; last=$(latest); } || { sleep 30; last=$(latest); }
           if [ -n "$last" ] && [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" --jq .sha)" = "$RUN_SHA" ]; then
             echo "Already released as $last."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -312,7 +314,9 @@ jobs:
       - name: Publish
         id: publish
         run: |
-          echo "previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+          latest() { gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[] | select((.draft or .prerelease) | not)][0].tag_name // ""'; }
+          previous=$(latest) || { sleep 10; previous=$(latest); } || { sleep 30; previous=$(latest); }
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
           gh release edit "v$V" --draft=false --latest
       - name: Check what is live
         timeout-minutes: 5
