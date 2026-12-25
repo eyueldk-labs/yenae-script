@@ -826,6 +826,10 @@ pub fn moved(app: &AppHandle, frame: &str) {
     if w.is_minimized().unwrap_or(false) || !w.is_visible().unwrap_or(false) {
         return;
     }
+    // On its way back from its button, where Linux may put it anywhere: `entered` puts it right.
+    if spot(app, label) == Spot::Taskbar && !app.get_webview_window(label).is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        return;
+    }
     if let Ok(at) = w.outer_position() {
         if let Some(item) = change(app, label, |i| i.place.at = Some((at.x, at.y))) {
             remember(app, &item);
@@ -841,6 +845,9 @@ fn to_button(app: &AppHandle, label: &str) {
         let _ = w.hide();
     }
     if let Some(w) = app.get_webview_window(&holder_label(label)) {
+        if let Ok(at) = w.outer_position() {
+            change(app, label, |i| i.place.at = Some((at.x, at.y)));
+        }
         let _ = w.minimize();
     }
 }
@@ -851,8 +858,11 @@ pub fn entered(app: &AppHandle, frame: &str) {
     let Some(item) = get(app, label).filter(|i| i.place.spot.held() && !i.place.small && !i.hidden) else { return };
     let Some(w) = app.get_webview_window(label) else { return };
     if item.place.spot == Spot::Taskbar && !w.is_visible().unwrap_or(true) {
-        lay_out(app, label, None);
+        if let (Some((x, y)), Some(f)) = (item.place.at, app.get_webview_window(frame)) {
+            let _ = f.set_position(tauri::PhysicalPosition::new(x, y));
+        }
         let _ = w.show();
+        lay_out(app, label, None);
         let _ = w.set_focus();
     }
 }
