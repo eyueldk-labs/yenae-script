@@ -519,6 +519,7 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 /* Edit window: "describe a change" on top, the package's files and the editor under it. */
 .dialog.wide { max-width: 980px; }
 .ask-bar.edit-ask { margin: 0 0 12px; }
+.edit-note { margin: -4px 0 12px; }
 .editor-split { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); height: min(54vh, 540px); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .file-tree { overflow: auto; border-right: 1px solid var(--line); background: var(--panel); padding: 6px 0; font-size: 13px; }
 .file-tree ul { list-style: none; margin: 0; padding: 0; }

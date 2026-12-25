@@ -614,6 +614,12 @@ export class Engine {
           .filter((r) => r.params.conversation === conversation)
           .reverse()
       : [];
+    // Still replying: the message goes to that reply.
+    const current = prev.find((r) => this.runs.live.has(r.id) && !this.runs.live.get(r.id)!.stopping);
+    if (current) {
+      this.runs.tell(current.id, text);
+      return { run: current.id, conversation: conversation! };
+    }
     // Its own session continues only with the same agent; another gets the recap.
     const session = [...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === agentShort(pick.harness))?.params.session as string | undefined;
     const runId = crypto.randomUUID();
@@ -634,7 +640,6 @@ Their message:
 ${text}
 `;
     const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, prompt, session);
-    if (prev.some((r) => r.status === "running" || r.status === "waiting")) throw new Error("Wait for the reply before sending the next message.");
     const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId }, this.steer(pick, prompt));
     this.runs.whenDone(run.id).then(() => this.rescan());
     return { run: run.id, conversation: conversation ?? runId };
@@ -678,17 +683,24 @@ Keep each script's behaviour the same. A page becomes a window with a view file;
 
   /**
    * Has a coding agent write or change a script, in the background: no terminal window.
-   * It shows as a run of the script (live steps, Stop, history). Returns the run id.
+   * It shows as a run of the script (live steps, Stop, history). Returns the run id. While a
+   * change is under way, another goes to the agent making it, so two never edit the same files.
    */
   editWith(scriptId: string, pick: AgentPick, instructions: string, isNew = false) {
     const script = this.script(scriptId);
+    const task = instructions.trim() || "Improve this script.";
+    const current = this.runs.agentOn(script.id);
+    if (current) {
+      this.runs.tell(current.id, task);
+      return current.id;
+    }
     const ws = this.settings.workspace;
     const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${script.project}/ (written in ${toPosix(relative(ws, script.file))})`;
     const runId = crypto.randomUUID();
     const prompt = `You are working in a Yenae Script workspace (a folder of small TypeScript scripts). Read AGENTS.md first: it explains defineScript, the form fields, ask, show and windows.
 If the script uses the old API (field builders like text(), ask.text, show.table, page or actions), update it to the current one as described in "Updating old scripts" in AGENTS.md.
 
-Task: ${instructions.trim() || "Improve this script."}
+Task: ${task}
 
 The script is ${where}.
 ${isNew ? "It holds a placeholder: replace it with the real script (keep the package layout)." : "Change it there."}
@@ -708,8 +720,7 @@ The person using this app may not be technical. Finish with one or two plain sen
     const session =
       last && typeof last.params.session === "string" && last.params.agent === agentShort(pick.harness) && Date.now() - last.startedAt < 86_400_000 ? last.params.session : undefined;
     const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
-    if (this.store.listRuns(scriptId, 20).some((r) => r.source === "agent" && (r.status === "running" || r.status === "waiting"))) throw new Error("Wait until the current change is done.");
-    const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, instructions.trim() || "Improve this script.", runId, {}, this.steer(pick, prompt));
+    const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, task, runId, {}, this.steer(pick, prompt));
     // The agent changed files: pick them up when it's done (an always-on script restarts on them).
     this.runs.whenDone(run.id).then(async () => {
       await this.rescan();

@@ -7,7 +7,7 @@ import { ConfirmDeleteDialog, NewScriptDialog, SettingsDialog, modalOpen } from 
 import { EditScriptDialog } from "./EditScript";
 import { Home, attentionOf, packagesOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
-import { isLive } from "./fmt";
+import { agentOf, isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
 import { Assistant, CHAT } from "./Assistant";
@@ -601,6 +601,7 @@ export function App() {
           api={api}
           script={{ id: editing.id, name: state.scripts.find((s) => s.id === editing.id)?.name ?? "script" }}
           harnesses={state.harnesses}
+          working={Object.values(runs).filter((r) => r.script === editing.id && isLive(r)).map(agentOf).find(Boolean)}
           initial={editing.text}
           onClose={() => setEditing(null)}
           onStarted={() => {

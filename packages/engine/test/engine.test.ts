@@ -432,6 +432,60 @@ esac`,
   }
 }, 30_000);
 
+test.skipIf(process.platform === "win32")("a fix asked for during a change goes to the agent making it, and both get done", async () => {
+  const fake = fakeAgent(
+    "claude",
+    `read -r first
+echo '{"type":"system","subtype":"init","session_id":"s-fix"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Changing it."}]}}'
+read -r second
+echo "$second" >> ${"${0%/*}"}/second.log
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Changed and fixed.","session_id":"s-fix"}'
+cat > /dev/null`,
+  );
+  try {
+    const run = engine.editWith("p#ask", { harness: "claude" }, "Make it faster");
+    await until(() => said(run).includes("Changing it."));
+    // The agent is waiting on a question: the fix must not be taken as its answer.
+    const answer = engine.runs.askFromAgent(run, { kind: "text", message: "Which folder?" } as any);
+    expect(engine.editWith("p#ask", { harness: "codex" }, "This run failed. Fix it.")).toBe(run);
+    expect(engine.runs.get(run)!.status).toBe("waiting");
+    engine.runs.answer(run, (engine.runs.get(run)!.pendingAsk as any).id, "Downloads");
+    expect(await answer).toBe("Downloads");
+    expect((await engine.runs.whenDone(run)).status).toBe("ok");
+    expect(JSON.parse(await Bun.file(join(fake.bin, "second.log")).text()).message.content).toBe("This run failed. Fix it.");
+    expect((engine.store.getRun(run)!.events as any[]).filter((e) => e.t === "you").map((e) => e.text)).toEqual(["This run failed. Fix it."]);
+    expect(said(run).at(-1)).toBe("Changed and fixed.");
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a fix asked for during a change that then fails still gets its turn", async () => {
+  const fake = fakeAgent(
+    "codex",
+    `if [ -f ${"${0%/*}"}/failed ]; then
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"Fixed."}}'
+  echo '{"type":"turn.completed"}'
+else
+  touch ${"${0%/*}"}/failed
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"Starting."}}'
+  sleep 1
+  echo '{"type":"turn.failed","error":{"message":"Lost the connection."}}'
+fi`,
+  );
+  try {
+    const run = engine.editWith("p#ask", { harness: "codex" }, "Make it faster");
+    await until(() => said(run).includes("Starting."));
+    expect(engine.editWith("p#ask", { harness: "codex" }, "Fix the crash")).toBe(run);
+    expect((await engine.runs.whenDone(run)).status).toBe("ok");
+    expect(said(run).at(-1)).toBe("Fixed.");
+    expect((engine.store.getRun(run)!.events as any[]).filter((e) => e.t === "err").map((e) => e.text)).toEqual(["Lost the connection.\n"]);
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
 test("a message while it waits on a question is the answer", async () => {
   const { AGENTS } = await import("../src/agents");
   const claude = AGENTS.find((a) => a.id === "claude")!;
