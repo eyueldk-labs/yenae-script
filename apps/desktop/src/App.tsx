@@ -137,7 +137,7 @@ export function App() {
   useEffect(() => store.set("selected", selected), [selected]);
 
   const script = state?.scripts.find((s) => s.id === selected) ?? null;
-  // The assistant's conversation (null: a new one), and whether it is open above the prompt.
+  // The assistant's conversation (null: a new one), and whether it is open.
   const [chat, setChatRaw] = useState<string | null>(() => store.get("chat", null));
   const [chatOpen, setChatOpen] = useState(false);
   const setChat = (c: string | null) => {
@@ -310,7 +310,7 @@ export function App() {
         search.current?.focus();
         search.current?.select();
       } else if (e.key === "Escape") {
-        if (typing && t !== search.current) t.blur();
+        if (typing && t !== search.current && !t.closest(".prompt")) t.blur();
         else if (selected && !closing.current) close();
         else if (chatOpen) setChatOpen(false);
         else if (query) {
@@ -537,7 +537,7 @@ export function App() {
           />
         </main>
         {/* With a script open its own prompt is in the panel: one place to ask at a time. */}
-        <div className="assistant-slot" hidden={!!script}>
+        <div className={`assistant-slot ${chatOpen ? "" : "closed"}`} hidden={!!script}>
           <Assistant api={api} state={state} runs={runs} setRuns={setRuns} conversation={chat} onConversation={setChat} open={chatOpen} onOpen={setChatOpen} />
         </div>
       </div>
