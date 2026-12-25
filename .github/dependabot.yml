@@ -2,14 +2,8 @@
 # Weekly, minor and patch grouped (majors open their own PRs), 7-day cooldown, a low PR limit to keep CI cost down.
 version: 2
 updates:
-- package-ecosystem: npm
-  directories:
-  - /
-  - /apps/desktop
-  - /examples/workspace/chrome-tools
-  - /examples/workspace/demo
-  - /packages/engine
-  - /packages/sdk
+- package-ecosystem: bun
+  directory: /
   schedule:
     interval: weekly
   cooldown:

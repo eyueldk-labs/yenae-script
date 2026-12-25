@@ -43,7 +43,7 @@ function parts(events: RunEvent[]): Part[] {
 
 function StepIcon({ text }: { text: string }) {
   if (/^(Editing|Writing)/.test(text)) return <FileDiff size={14} aria-hidden />;
-  if (/^Running/.test(text)) return <Terminal size={14} aria-hidden />;
+  if (text.startsWith("Running")) return <Terminal size={14} aria-hidden />;
   return <Wrench size={14} aria-hidden />;
 }
 

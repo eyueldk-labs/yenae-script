@@ -68,5 +68,5 @@ export function noteLines(notes: string | null | undefined) {
   return (notes ?? "")
     .split(/\r?\n/)
     .map((l) => l.replace(/^\s*(?:[-*•]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "").trim())
-    .filter((l) => l && !/^#/.test(l));
+    .filter((l) => l && !l.startsWith("#"));
 }

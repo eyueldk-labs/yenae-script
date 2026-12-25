@@ -2,6 +2,7 @@ import type { ServerWebSocket } from "bun";
 import type { Engine } from "./engine";
 import { handleMcp } from "./mcp";
 import { parsePick } from "./agents";
+import { runId } from "./ids";
 
 /** Origins allowed to call the API from a browser: the Tauri webview and the Vite dev server. */
 const ALLOWED_ORIGINS = new Set([
@@ -94,23 +95,23 @@ export function serve(engine: Engine) {
           case "/api/runs":
             return json(req, engine.store.listRuns(q("script"), Number(q("limit") ?? 50)));
           case "/api/run/get": {
-            const run = engine.runs.get(q("id") ?? "");
+            const run = engine.runs.get(runId(q("id")));
             return run ? json(req, run) : json(req, { error: "Not found" }, 404);
           }
           case "/api/window/show":
             engine.ui.show(String(body.label ?? ""));
             return json(req, { ok: true });
           case "/api/run/stop":
-            engine.runs.stop(body.run);
+            engine.runs.stop(runId(body.run));
             return json(req, { ok: true });
           case "/api/run/say":
-            engine.runs.say(String(body.run ?? ""), String(body.message ?? ""));
+            engine.runs.say(runId(body.run), String(body.message ?? ""));
             return json(req, { ok: true });
           case "/api/run/answer":
-            engine.runs.answer(body.run, body.id, body.value);
+            engine.runs.answer(runId(body.run), body.id, body.value);
             return json(req, { ok: true });
           case "/api/chat":
-            if (req.method === "POST") return json(req, engine.chat(parsePick(body.harness), String(body.message ?? ""), body.conversation || undefined));
+            if (req.method === "POST") return json(req, engine.chat(parsePick(body.harness), String(body.message ?? ""), body.conversation ? runId(body.conversation) : undefined));
             return json(req, engine.chats());
           case "/api/agent-models":
             return json(req, await engine.agentModels(q("harness") ?? ""));

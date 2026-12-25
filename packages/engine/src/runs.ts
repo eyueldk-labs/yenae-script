@@ -4,6 +4,7 @@ import type { ScriptInfo, Project } from "./scan";
 import type { RunMessage, ToRunner } from "./protocol";
 import { Hosts } from "./hosts";
 import type { AskRequest } from "@yenae/script";
+import { newRunId } from "./ids";
 import { ensureInstalled } from "./install";
 import { flushText, userMessage, type Agent, type ParseState } from "./agents";
 import type { Ui, UiNotes } from "./ui";
@@ -139,7 +140,7 @@ export class Runs {
   }
 
   private summary(r: LiveRun) {
-    const { events, ...rest } = r as any;
+    const { events: _, ...rest } = r as any;
     delete rest.proc;
     delete rest.textSize;
     delete rest.stopping;
@@ -172,7 +173,7 @@ export class Runs {
     cwd: string,
     stdin: string | undefined,
     task: string,
-    id: string = crypto.randomUUID(),
+    id: string = newRunId(),
     extra: Record<string, unknown> = {},
     next?: AgentNext,
   ): LiveRun {
@@ -340,7 +341,7 @@ export class Runs {
   }
 
   start(script: ScriptInfo, project: Project, params: Record<string, unknown>, source: RunSource): LiveRun {
-    const id = crypto.randomUUID();
+    const id = newRunId();
     // Secret values (passwords, keys) go to the script but are never kept in its history.
     const kept = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, (script.params as any)?.[k]?.secret && v !== "" && v != null ? SECRET : v]));
     const run: Run = {

@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { Store } from "../src/db";
+import { newRunId, runId } from "../src/ids";
 import { insideWorkspace, parseEvery } from "../src/paths";
 import { nextTime } from "../src/scheduler";
 
@@ -24,6 +25,20 @@ describe("nextTime", () => {
     expect(() => nextTime("* * * * * *", from)).toThrow("Can't read cron");
     expect(() => nextTime("0 0 30 2 *", from)).toThrow("never comes up");
     expect(() => nextTime("soon", from)).toThrow("Can't read interval");
+  });
+});
+
+describe("run ids", () => {
+  test("a new run's id says it is a run's", () => {
+    const id = newRunId();
+    expect(id).toMatch(/^run_[0-9a-z]{26}$/);
+    expect(runId(id)).toBe(id);
+  });
+  test("runs from older versions keep theirs", () => {
+    expect(runId("0b9d6a52-9e6e-4c0e-8a57-3f3b1a1f6c11")).toBe("0b9d6a52-9e6e-4c0e-8a57-3f3b1a1f6c11");
+  });
+  test("anything else is refused", () => {
+    for (const bad of [undefined, "", "script_01h455vb4pex5vsknk084sn02q", "run_nope", "01h455vb4pex5vsknk084sn02q"]) expect(() => runId(bad)).toThrow("Not a run id");
   });
 });
 

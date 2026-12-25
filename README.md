@@ -66,7 +66,9 @@ bun install
 bun run dev:engine        # engine on :47321 using examples/workspace
 bun run dev:ui            # UI at http://localhost:1420/?token=<token from .dev-data/settings.json>
 bun run app:dev           # the real desktop app
-bun test                  # engine, SDK and example tests
+bun run test              # engine, SDK and example tests
+bun run typecheck         # tsrs, with TypeScript's own checker as the fallback
+bun run lint
 bun run app:build         # installer for this OS
 ```
 

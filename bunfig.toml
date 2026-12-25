@@ -1,0 +1,5 @@
+[install]
+# A new library version waits a week, so a bad one is noticed before it gets here (in seconds).
+minimumReleaseAge = 604800
+# Urgent security fixes that skipped the wait. A name can go once its version is a week old.
+minimumReleaseAgeExcludes = ["dompurify"]

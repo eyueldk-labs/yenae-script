@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
 import { isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, State } from "./api";
-import { ParamForm, defaults, fieldId, fmtValue, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
+import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
 import { modalOpen } from "./Dialogs";
@@ -32,8 +32,6 @@ export function Panel({
   runs,
   setRuns,
   opening,
-  wide,
-  onWide,
   onClose,
   onEdit,
   onDelete,
@@ -44,8 +42,6 @@ export function Panel({
   runs: Record<string, RunDetail>;
   setRuns: React.Dispatch<React.SetStateAction<Record<string, RunDetail>>>;
   opening: Opening;
-  wide: boolean;
-  onWide: () => void;
   onClose: () => void;
   /** Opens the Edit window, with a change already described if `text` is given. */
   onEdit: (text?: string) => void;
@@ -196,12 +192,6 @@ export function Panel({
   const { pick, harness: agent } = usePick(state.harnesses);
   const scheduleOn = !!schedule?.enabled;
   const schedLast = schedule?.last ? (runs[schedule.last.id] ?? schedule.last) : null;
-  const errLine = (r: RunSummary | RunDetail) =>
-    ("events" in r ? r.events.filter((e) => e.t === "err").map((e) => (e as { text: string }).text).join("") : "")
-      .trim()
-      .split("\n")
-      .find((l) => l.trim() && !/^\s+at\s/.test(l)) ?? r.error ?? "";
-
   const fixFailure = (r: RunDetail) => {
     const err = r.events
       .filter((e) => e.t === "err")
@@ -323,27 +313,25 @@ export function Panel({
 
   return (
     // The panel carries the script's colour on its icon tile.
-    <aside ref={root} className={`panel hue-${hueOf(script.id)} ${wide ? "wide" : ""}`} aria-label={script.name} style={{ "--panel-w": `${width}px` } as React.CSSProperties}>
-      {!wide && (
-        <div
-          className="panel-resize"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Panel width"
-          aria-valuenow={width}
-          aria-valuemin={340}
-          tabIndex={0}
-          title="Drag to resize · double-click to reset"
-          onPointerDown={startResize}
-          onDoubleClick={() => resizeTo(420)}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowLeft") resizeTo(width + 24);
-            else if (e.key === "ArrowRight") resizeTo(width - 24);
-            else return;
-            e.preventDefault();
-          }}
-        />
-      )}
+    <aside ref={root} className={`panel hue-${hueOf(script.id)}`} aria-label={script.name} style={{ "--panel-w": `${width}px` } as React.CSSProperties}>
+      <div
+        className="panel-resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Panel width"
+        aria-valuenow={width}
+        aria-valuemin={340}
+        tabIndex={0}
+        title="Drag to resize · double-click to reset"
+        onPointerDown={startResize}
+        onDoubleClick={() => resizeTo(420)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowLeft") resizeTo(width + 24);
+          else if (e.key === "ArrowRight") resizeTo(width - 24);
+          else return;
+          e.preventDefault();
+        }}
+      />
       <header className="panel-head">
         <button className="ib back-btn" onClick={onClose} aria-label="Back to scripts">
           <ChevronLeft size={18} />

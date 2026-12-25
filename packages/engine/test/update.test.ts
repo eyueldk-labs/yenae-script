@@ -105,7 +105,7 @@ test("a script runs through two updates without missing a line, and its history 
   await update();
   const done = await engine.runs.whenDone(id);
   expect(done).toMatchObject({ status: "ok", error: null });
-  expect(printed(id).match(/tick \d+/g)).toEqual(Array.from({ length: 40 }, (_, i) => `tick ${i + 1}`));
+  expect([...(printed(id).match(/tick \d+/g) ?? [])]).toEqual(Array.from({ length: 40 }, (_, i) => `tick ${i + 1}`));
 }, 60_000);
 
 test("a question stays open through an update, and its answer reaches the script", async () => {

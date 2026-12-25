@@ -3,7 +3,7 @@ import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, 
 import type { Api, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
 import { Glyph, hueOf } from "./icons";
 import { Menu, type MenuEntry } from "./Menu";
-import { defaults, fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
+import { fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
 import { fmtAgo, fmtEvery, fmtEveryShort, lastLabel, isLive } from "./fmt";
 
 type Badge = { kind: "failed" | "waiting" | "running" | "error"; text: string } | null;
@@ -200,7 +200,10 @@ export function Home({
       const across = Math.abs(dir[0] ? dy : dx);
       // Stay in the row (or column) when there is something there; otherwise the nearest.
       const score = along + across * 3;
-      if (score < bestScore) (bestScore = score), (best = t);
+      if (score < bestScore) {
+        bestScore = score;
+        best = t;
+      }
     }
     e.preventDefault();
     if (best) best.focus();

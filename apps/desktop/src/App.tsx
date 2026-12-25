@@ -31,7 +31,6 @@ export function App() {
   const [runs, setRuns] = useState<Record<string, RunDetail>>({});
   const [selected, setSelected] = useState<string | null>(() => store.get("selected", null));
   const [opening, setOpening] = useState<Opening>({ key: 0 });
-  const [wide, setWide] = useState(false);
   const [dialog, setDialog] = useState<null | "new" | "settings">(null);
   const [editing, setEditing] = useState<{ id: string; text?: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -276,7 +275,6 @@ export function App() {
       setSelected(null);
       closing.current = false;
     }, was);
-    setWide(false);
     // Keyboard users go back to the card the panel came from.
     if (openedByKeyboard.current)
       requestAnimationFrame(() => ((was && document.querySelector<HTMLElement>(`[data-tile][data-id="${CSS.escape(was)}"]`)) || search.current)?.focus({ preventScroll: true }));
@@ -370,7 +368,7 @@ export function App() {
   const alerts = attention.needs.filter((n) => !dismissed.has(n.run) && (n.kind === "failed" || (n.id === CHAT && (!chatOpen || !!script))));
 
   return (
-    <div className={`app ${script ? "has-panel" : ""} ${wide ? "wide" : ""}`}>
+    <div className={`app ${script ? "has-panel" : ""}`}>
       <div className="catalog">
         {(
           <div className={`bar ${scrolled ? "scrolled" : ""}`}>
@@ -551,8 +549,6 @@ export function App() {
           runs={runs}
           setRuns={setRuns}
           opening={opening}
-          wide={wide}
-          onWide={() => setWide((w) => !w)}
           onClose={close}
           onEdit={(text) => setEditing({ id: script.id, text })}
           onDelete={() => setDeleting(script.id)}

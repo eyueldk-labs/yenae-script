@@ -162,7 +162,7 @@ export class Ui {
       this.items.set(label, item);
       const reopened = this.reopen(label, item);
       // The script still waits to hear that this opened: the shell may have done it by now, or not.
-      const asked = notes.unanswered.find(({ run, cmd }) => /\.open$/.test(cmd.op) && "id" in cmd && Ui.label(run, cmd.id) === label);
+      const asked = notes.unanswered.find(({ run, cmd }) => cmd.op.endsWith(".open") && "id" in cmd && Ui.label(run, cmd.id) === label);
       if (asked) {
         unanswered.delete(asked);
         this.fromScript(asked.run, asked.id, asked.cmd, reopened.then(() => null));

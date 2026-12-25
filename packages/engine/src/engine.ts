@@ -5,7 +5,7 @@ import { Store, type ScheduleRow } from "./db";
 import { removeOldBuns } from "./hosts";
 import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
-import { findLegacy, packageStamp, scanWorkspace, type Project, type ScriptInfo } from "./scan";
+import { findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
 import { Ui, type WindowPlace } from "./ui";
 import { runtimeDir } from "./views";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
@@ -13,6 +13,7 @@ import { openInEditor } from "./launch";
 import { AGENTS, type AgentPick, agentCommand, agentModels, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, toPosix } from "./paths";
+import { newRunId } from "./ids";
 import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
 import type { RunSource, RunSummary } from "./db";
 
@@ -364,7 +365,7 @@ export class Engine {
       const raw = JSON.parse(readFileSync(path, "utf8"));
       const moved = Object.fromEntries(Object.entries(raw ?? {}).filter(([a, b]) => typeof a === "string" && typeof b === "string" && a !== b)) as Record<string, string>;
       this.applyMoves(moved);
-      const done = { ...((this.store.getValue("moved") as Record<string, string> | null) ?? {}), ...moved };
+      const done = { ...(this.store.getValue("moved") as Record<string, string> | null), ...moved };
       this.store.setValue("moved", done);
       renameSync(path, join(this.settings.workspace, ".yenae", `moves-applied-${Date.now()}.json`));
     } catch (e: any) {
@@ -434,7 +435,7 @@ export class Engine {
       workspace: this.settings.workspace,
       mcpUrl: this.mcpUrl,
       projects: this.projects.map(({ id, name }) => ({ id, name })),
-      scripts: this.scripts.map(({ path, ...s }) => s),
+      scripts: this.scripts.map(({ path: _path, ...s }) => s),
       // Each schedule carries its last run, so a failing one can't hide behind its interval.
       schedules: this.store.schedules().map((s) => ({ ...s, last: this.lastRun(s.lastRunId) })),
       // The newest run of every script, for tiles and the list view.
@@ -525,7 +526,7 @@ export class Engine {
     }
     const alwaysOn = this.readAlwaysOn()[scriptId] ?? null;
     if (alwaysOn) this.setAlwaysOn(scriptId, false);
-    for (const r of [...this.runs.live.values()]) if (r.script === scriptId) this.runs.stop(r.id);
+    for (const r of this.runs.live.values()) if (r.script === scriptId) this.runs.stop(r.id);
     const schedule = this.store.schedules().find((x) => x.script === scriptId) ?? null;
     if (schedule?.enabled) this.scheduler.set(scriptId, schedule.every, schedule.params, false);
     const startup = this.readStartup().scripts[scriptId] ?? null;
@@ -622,7 +623,7 @@ export class Engine {
     }
     // Its own session continues only with the same agent; another gets the recap.
     const session = [...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === agentShort(pick.harness))?.params.session as string | undefined;
-    const runId = crypto.randomUUID();
+    const runId = newRunId();
     const recap = prev.length
       ? `\nEarlier in this conversation (most recent last):\n${prev
           .slice(-6)
@@ -696,7 +697,7 @@ Keep each script's behaviour the same. A page becomes a window with a view file;
     }
     const ws = this.settings.workspace;
     const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${script.project}/ (written in ${toPosix(relative(ws, script.file))})`;
-    const runId = crypto.randomUUID();
+    const runId = newRunId();
     const prompt = `You are working in a Yenae Script workspace (a folder of small TypeScript scripts). Read AGENTS.md first: it explains defineScript, the form fields, ask, show and windows.
 If the script uses the old API (field builders like text(), ask.text, show.table, page or actions), update it to the current one as described in "Updating old scripts" in AGENTS.md.
 
@@ -781,7 +782,7 @@ function bootTime() {
 }
 
 function summarize(r: RunSummary & { events?: unknown; pendingAsk?: unknown }): RunSummary & { pendingAsk?: unknown } {
-  const { events, ...rest } = r;
+  const { events: _, ...rest } = r;
   return rest;
 }
 
