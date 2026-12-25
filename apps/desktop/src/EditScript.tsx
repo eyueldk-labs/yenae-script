@@ -3,6 +3,7 @@ import { ArrowUp, Check, ChevronDown, ChevronRight } from "lucide-react";
 import type { Api, Harness } from "./api";
 import { Dialog } from "./Dialogs";
 import { AgentPicker, usePick } from "./AgentPicker";
+import { AskInput } from "./AskInput";
 import { MOD } from "./fmt";
 import { resolveImport } from "./importPath";
 
@@ -182,30 +183,7 @@ export function EditScriptDialog({
             ask();
           }}
         >
-          <textarea
-            rows={1}
-            value={what}
-            autoFocus={!!initial}
-            ref={(el) => {
-              if (el && initial && !el.dataset.sized) {
-                el.dataset.sized = "1";
-                el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-              }
-            }}
-            aria-label={`Describe a change for ${agent.short} to make`}
-            placeholder={`Ask ${agent.short} to change it…`}
-            onChange={(e) => {
-              setWhat(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
+          <AskInput value={what} onChange={setWhat} autoFocus={!!initial} label={`Describe a change for ${agent.short} to make`} placeholder={`Ask ${agent.short} to change it…`} />
           <AgentPicker api={api} harnesses={harnesses} />
           <button className="primary send-btn" type="submit" disabled={!what.trim() || busy} aria-label="Start" title="Start (Enter)">
             <ArrowUp size={17} />

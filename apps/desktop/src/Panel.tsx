@@ -7,6 +7,7 @@ import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
 import { modalOpen } from "./Dialogs";
 import { AgentPicker, usePick } from "./AgentPicker";
+import { AskInput } from "./AskInput";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
 import { Menu, type MenuEntry } from "./Menu";
@@ -701,22 +702,11 @@ export function Panel({
             }
           }}
         >
-          <textarea
-            rows={1}
+          <AskInput
             value={change}
-            aria-label={`Ask ${agent.short} to change this script`}
+            onChange={setChange}
+            label={`Ask ${agent.short} to change this script`}
             placeholder={liveAgent ? `Tell ${agent.short} more while it works…` : `Ask ${agent.short} to change it…`}
-            onChange={(e) => {
-              setChange(e.target.value);
-              e.target.style.height = "auto";
-              e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
           />
           <AgentPicker api={api} harnesses={state.harnesses} up />
           {liveAgent && !change.trim() ? (
