@@ -351,6 +351,63 @@ test.skipIf(process.platform === "win32")("the app chat runs the agent in the sc
   }
 }, 30_000);
 
+/** An agent whose helper program outlives it, holding on to its output. `after` is what the agent does once that runs. */
+async function agentWithHelper(after: string) {
+  const { AGENTS } = await import("../src/agents");
+  const file = join(mkdtempSync(join(tmpdir(), "yenae-helper-")), "agent.ts");
+  writeFileSync(
+    file,
+    `const helper = Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20000)"], { stdio: ["ignore", "inherit", "inherit"], detached: true, windowsHide: true });
+helper.unref();
+console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "helper " + helper.pid } }));
+${after}`,
+  );
+  return (task: string) => engine.runs.startAgent("p#ask", AGENTS.find((a) => a.id === "codex")!, [process.execPath, file], dir, undefined, task).id;
+}
+const endHelper = (runId: string) => {
+  const pid = /helper (\d+)/.exec(JSON.stringify(engine.store.getRun(runId)!.events))?.[1];
+  try {
+    if (pid) process.kill(Number(pid));
+  } catch {}
+};
+
+test("an agent that ends is done, even if a program it started keeps running", async () => {
+  const start = await agentWithHelper(`console.log(JSON.stringify({ type: "turn.completed" })); process.exit(0);`);
+  const began = Date.now();
+  const run = start("Make it faster");
+  expect((await engine.runs.whenDone(run)).status).toBe("ok");
+  expect(Date.now() - began).toBeLessThan(12_000);
+  endHelper(run);
+}, 30_000);
+
+test("a change asked for after Stop starts, even if a program the stopped agent started keeps running", async () => {
+  const start = await agentWithHelper(`setTimeout(() => {}, 20000);`);
+  const first = start("Make it faster");
+  await until(() => said(first).length > 0);
+  engine.runs.stop(first);
+  const second = start("Make it slower");
+  await until(() => said(second).length > 0, 12_000);
+  expect(engine.store.getRun(first)!.status).toBe("stopped");
+  engine.runs.stop(second);
+  expect((await engine.runs.whenDone(second)).status).toBe("stopped");
+  endHelper(first);
+  endHelper(second);
+}, 30_000);
+
+test("a change waiting for a stopped agent to end can be stopped too", async () => {
+  const start = await agentWithHelper(`setTimeout(() => {}, 20000);`);
+  const first = start("Make it faster");
+  await until(() => said(first).length > 0);
+  engine.runs.stop(first);
+  const second = start("Make it slower");
+  engine.runs.stop(second);
+  const ended = await engine.runs.whenDone(second);
+  expect(ended.status).toBe("stopped");
+  expect(ended.endedAt! - ended.startedAt).toBeLessThan(1000);
+  await engine.runs.whenDone(first);
+  endHelper(first);
+}, 30_000);
+
 /** A fake agent on PATH (a shell script), with a log of how it was called. */
 function fakeAgent(name: string, body: string) {
   const bin = mkdtempSync(join(tmpdir(), `yenae-fake-${name}-`));
@@ -362,8 +419,8 @@ function fakeAgent(name: string, body: string) {
   return { log, bin, restore: () => (process.env.PATH = oldPath) };
 }
 
-const until = async (ok: () => boolean) => {
-  for (let i = 0; i < 200 && !ok(); i++) await Bun.sleep(25);
+const until = async (ok: () => boolean, ms = 5000) => {
+  for (let i = 0; i < ms / 25 && !ok(); i++) await Bun.sleep(25);
   expect(ok()).toBe(true);
 };
 const said = (runId: string) => (engine.runs.get(runId)!.events as any[]).filter((e) => e.t === "show").map((e) => e.item.markdown);

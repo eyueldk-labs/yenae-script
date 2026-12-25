@@ -32,6 +32,8 @@ export type RunListener = (
 
 const MAX_EVENTS = 5000;
 const MAX_TEXT = 2_000_000;
+/** How long an agent's last output may take to arrive once it has ended. */
+const DRAIN = 2000;
 
 /** What a secret value is kept as in run history. */
 export const SECRET = "••••••";
@@ -52,6 +54,8 @@ type Run = LiveRun & {
   /** A coding agent's process, and how to tell it something. */
   proc?: Subprocess;
   say?: (text: string) => void;
+  /** Ends an agent's run that is still waiting for its turn. */
+  leave?: () => void;
   /** Set once the script's process was asked for. */
   about?: RunScript;
 };
@@ -145,6 +149,7 @@ export class Runs {
     delete rest.textSize;
     delete rest.stopping;
     delete rest.say;
+    delete rest.leave;
     delete rest.about;
     return rest as RunSummary & { pendingAsk: LiveRun["pendingAsk"] };
   }
@@ -225,7 +230,7 @@ export class Runs {
     const ending = [...this.live.values()].filter((r) => r !== run && r.script === scriptId && r.source === "agent" && r.stopping);
 
     (async () => {
-      if (ending.length) await Promise.all(ending.map((r) => this.whenDone(r.id)));
+      if (ending.length) await Promise.race([Promise.all(ending.map((r) => this.whenDone(r.id))), new Promise<void>((resolve) => (run.leave = resolve))]);
       if (run.stopping) return this.finish(run, null, null);
       let cmd = { argv, stdin };
       for (;;) {
@@ -240,6 +245,8 @@ export class Runs {
           stderr: "pipe",
           windowsHide: true,
           env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1", PWD: cwd },
+          // Its own process group, so Stop reaches what it started too (see killTree).
+          detached: process.platform !== "win32",
         } as any);
         run.proc = proc;
         if (live) {
@@ -256,11 +263,18 @@ export class Runs {
             i.end();
           } catch {}
         };
+        // A program it started can outlive it and hold its output open, so that is read for just a moment more.
+        let drain: Timer | undefined;
+        const drained = proc.exited.then(() => new Promise<void>((resolve) => (drain = setTimeout(resolve, DRAIN))));
         const lines = async (stream: ReadableStream<Uint8Array>, each: (l: string) => void) => {
           const dec = new TextDecoder();
           let buf = "";
-          for await (const chunk of stream as any) {
-            buf += dec.decode(chunk, { stream: true });
+          const reader = stream.getReader();
+          drained.then(() => reader.cancel()).catch(() => {});
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
             let i;
             while ((i = buf.indexOf("\n")) >= 0) {
               each(buf.slice(0, i));
@@ -278,6 +292,7 @@ export class Runs {
           lines(proc.stderr as any, (l) => (errTail = (errTail + l + "\n").slice(-2000))),
         ]);
         const code = await proc.exited;
+        clearTimeout(drain);
         close();
         for (const e of flushText(st)) this.push(run, e);
         if (st.session) session = st.session;
@@ -499,6 +514,7 @@ export class Runs {
     const run = this.live.get(runId);
     if (!run) return;
     run.stopping = true;
+    run.leave?.();
     if (run.proc) killTree(run.proc);
     else this.hosts.kill(runId);
   }
@@ -514,10 +530,18 @@ function killTree(proc: Subprocess) {
     // Kills child processes too; proc.kill() alone would leave them running.
     Bun.spawn(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true } as any);
   } else {
-    proc.kill("SIGTERM");
-    setTimeout(() => {
-      if (proc.exitCode === null) proc.kill("SIGKILL");
-    }, 3000);
+    // The agent leads its own process group: a minus sign signals all of it. False once all of it has ended.
+    const signal = (name: NodeJS.Signals | 0) => {
+      try {
+        return process.kill(-proc.pid, name);
+      } catch {
+        return false;
+      }
+    };
+    signal("SIGTERM");
+    const force = setTimeout(() => signal("SIGKILL"), 3000);
+    // With nothing left of it, its number could go to another program: leave that alone.
+    proc.exited.then(() => signal(0) || clearTimeout(force));
   }
 }
 
