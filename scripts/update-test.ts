@@ -92,13 +92,15 @@ const beat = (from: string) => appendFileSync(${JSON.stringify(beats)}, JSON.str
 export default defineScript({ name: "Beat", async run() {
   setInterval(() => { beat("script"); console.log("beat"); }, 100);
   await window({ html: "./small.html", title: "Minimized window" });
-  await window({ html: "./small.html", title: "Maximized window" });
+  await window({ html: "./large.html", title: "Maximized window" });
   await window({ html: "./beat.html", title: "Beat window", size: [320, 240], state: {}, api: { seen: (view: string) => beat(view) } });
 } });\n`,
 );
 writeFileSync(join(pkg, "src/scripts/beat.html"), `<p>Beating</p><script>const id = "view-" + Math.random(); setInterval(() => yenae.api.seen(id), 200);</script>`);
 
+// One file each: opening the same file again shows the same window.
 writeFileSync(join(pkg, "src/scripts/small.html"), `<p>Out of the way</p>`);
+writeFileSync(join(pkg, "src/scripts/large.html"), `<p>All over the screen</p>`);
 
 /** What Windows says of the windows on the screen. */
 const user32 =
