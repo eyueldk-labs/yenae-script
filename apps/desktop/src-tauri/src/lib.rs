@@ -519,9 +519,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // Not there yet while the app is still starting.
-            let ready = app.try_state::<Updates>().is_some_and(|u| u.is_ui_ready());
-            if !widgets::wanted(app, &args, ready) {
+            if !widgets::wanted(app, &args) {
                 show_main(app);
             }
         }))
@@ -624,7 +622,7 @@ pub fn run() {
             // full update, reopen the way the app was before it.
             let hidden = updates::take_relaunch_hidden(&handle).unwrap_or_else(|| std::env::args().any(|a| a == "--hidden"));
             let args: Vec<String> = std::env::args().collect();
-            if !widgets::wanted(&handle, &args, false) && !hidden {
+            if !widgets::wanted(&handle, &args) && !hidden {
                 show_main(&handle);
             }
 

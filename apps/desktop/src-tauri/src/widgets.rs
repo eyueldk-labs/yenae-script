@@ -1022,28 +1022,28 @@ pub async fn widget_icon(app: AppHandle, window: WebviewWindow, icon: String) ->
 
 /// The app was started from a widget's own button. Shows the widget, or has the interface run
 /// its script, now or once it is ready.
-pub fn wanted(app: &AppHandle, args: &[String], ready: bool) -> bool {
+pub fn wanted(app: &AppHandle, args: &[String]) -> bool {
     let Some(key) = args.iter().find_map(|a| a.strip_prefix(crate::taskbar::ARG)) else { return false };
-    let open = state(app).items.lock().unwrap().iter().find(|(_, i)| i.key == key).map(|(l, _)| l.clone());
-    if let Some(label) = open {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move {
-            let _ = reveal(&app, &label);
-        });
-    } else if ready {
-        let script = key.rsplit_once('|').map_or(key, |(s, _)| s);
-        let _ = app.emit("tray-run", json!({ "script": script }));
-    } else {
-        *state(app).wanted.lock().unwrap() = Some(key.to_string());
+    *state(app).wanted.lock().unwrap() = Some(key.to_string());
+    // Looked at after the key is in place, so the interface getting ready just now can't miss it.
+    if app.try_state::<crate::updates::Updates>().is_some_and(|u| u.is_ui_ready()) {
+        ready(app);
     }
     true
 }
 
 /// The interface can run scripts now.
 pub fn ready(app: &AppHandle) {
-    let key = state(app).wanted.lock().unwrap().take();
-    if let Some(key) = key {
-        wanted(app, &[format!("{}{key}", crate::taskbar::ARG)], true);
+    let Some(key) = state(app).wanted.lock().unwrap().take() else { return };
+    let open = state(app).items.lock().unwrap().iter().find(|(_, i)| i.key == key).map(|(l, _)| l.clone());
+    if let Some(label) = open {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = reveal(&app, &label);
+        });
+    } else {
+        let script = key.rsplit_once('|').map_or(key.as_str(), |(s, _)| s);
+        let _ = app.emit("tray-run", json!({ "script": script }));
     }
 }
 
