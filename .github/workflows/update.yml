@@ -5,7 +5,7 @@ name: update
 
 on:
   push:
-    branches: [main, claude/project-thread-0o0ymf]
+    branches: [main]
     paths: ["apps/desktop/src-tauri/**", "packages/engine/**", "scripts/**", ".github/workflows/update.yml"]
   workflow_dispatch:
 

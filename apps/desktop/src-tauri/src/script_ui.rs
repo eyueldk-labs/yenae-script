@@ -358,7 +358,7 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
         // maximized one has its screen's size, not the one it goes back to.
         b = match (was("minimized"), was("maximized")) {
             (true, _) => b.center(),
-            (_, true) => b.position(n("x"), n("y")),
+            (_, true) => b.position(n("x"), n("y")).maximized(!visible),
             _ => b.position(n("x"), n("y")).inner_size(n("width"), n("height")),
         };
     }
@@ -372,7 +372,7 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
     };
     if let Some(p) = place_before {
         let was = |key: &str| visible && p.get(key).and_then(Value::as_bool).unwrap_or(false);
-        // Not through the builder: opening without focus undoes it.
+        // Not through the builder, as for a hidden one: opening without focus undoes it.
         if was("maximized") {
             let _ = w.maximize();
         }
