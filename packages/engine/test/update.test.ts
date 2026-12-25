@@ -15,14 +15,16 @@ let shell: ReturnType<typeof fakeShell>;
 function fakeShell() {
   const sent: ToShell[] = [];
   const refuse = new Map<string, string>();
+  const ignore = new Set<string>();
   return {
     sent,
     refuse,
+    ignore,
     find: <Op extends ToShell["op"]>(op: Op) => sent.findLast((m): m is Extract<ToShell, { op: Op }> => m.op === op),
     attach(e: Engine) {
       e.ui.attach((msg) => {
         sent.push(msg);
-        if ("req" in msg) queueMicrotask(() => e.ui.fromShell({ t: "reply", req: msg.req, error: refuse.get(msg.op) }));
+        if ("req" in msg && !ignore.has(msg.op)) queueMicrotask(() => e.ui.fromShell({ t: "reply", req: msg.req, error: refuse.get(msg.op) }));
       });
     },
   };
@@ -148,6 +150,20 @@ test("windows, tray icons and hotkeys come back as they were, and still reach th
   expect(printed(id)).toContain("window closed");
 }, 60_000);
 
+test("a window still opening when the update comes opens once, and its script carries on", async () => {
+  shell.ignore.add("window.open");
+  shell.sent.length = 0;
+  const { id } = engine.run("u#win", {}, "manual");
+  await until(() => shell.find("window.open"));
+  const before = shell.sent.length;
+  await update(() => shell.ignore.clear());
+  await until(() => printed(id).includes("ready"));
+  const opened = shell.sent.slice(before).filter((m) => m.op === "window.open");
+  expect(opened).toMatchObject([{ restore: true }]);
+  engine.ui.fromShell({ t: "closed", label: shell.find("window.open")!.label });
+  await engine.runs.whenDone(id);
+}, 60_000);
+
 test("a window that can't come back counts as closed, so its script doesn't wait for it forever", async () => {
   const { id } = engine.run("u#win", {}, "manual");
   await until(() => printed(id).includes("ready"));
@@ -179,6 +195,9 @@ test("if the new version crashes as it takes over, the one after still gets the 
     import { Engine } from ${JSON.stringify(join(import.meta.dir, "../src/engine.ts"))};
     const e = new Engine(${JSON.stringify(join(dir, "data"))}, { workspace: ${JSON.stringify(join(dir, "ws"))}, port: 0 }, { examples: false });
     await e.adopt();
+    // Its own handover failing first changes nothing.
+    await e.runs.hosts.pause();
+    e.runs.hosts.resume();
     console.log("live", e.runs.live.size);
     process.kill(process.pid, "SIGKILL");`], { stdout: "pipe" });
   expect(await new Response(crashing.stdout).text()).toContain("live 1");

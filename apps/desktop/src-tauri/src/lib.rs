@@ -48,7 +48,7 @@ struct Engine {
     failed: Mutex<Option<String>>,
     /// During an update: what happens in scripts' windows, for the next engine. Their scripts
     /// keep running, so the windows stay too.
-    held: Mutex<Option<Vec<String>>>,
+    held: Mutex<Option<Vec<serde_json::Value>>>,
 }
 
 /// The tray's right-click menu: Scripts, grouped by package as on the home screen (one
@@ -267,7 +267,7 @@ pub(crate) fn to_engine(app: &AppHandle, msg: &serde_json::Value) {
     // The engine handing over still needs the answers it asked for.
     if msg["t"] != "reply" {
         if let Some(held) = app.state::<Engine>().held.lock().unwrap().as_mut() {
-            held.push(msg.to_string());
+            held.push(msg.clone());
             return;
         }
     }
@@ -290,9 +290,16 @@ pub(crate) fn release_script_events(app: &AppHandle) {
     // Held while writing, so nothing newer gets ahead.
     let engine = app.state::<Engine>();
     let mut held = engine.held.lock().unwrap();
-    for line in held.take().unwrap_or_default() {
-        write_engine(app, &line);
+    for msg in held.take().unwrap_or_default() {
+        write_engine(app, &msg.to_string());
     }
+}
+
+/// The person closed this window during the update, and the engine doesn't know yet.
+pub(crate) fn closed_meanwhile(app: &AppHandle, label: &str) -> bool {
+    let engine = app.state::<Engine>();
+    let held = engine.held.lock().unwrap();
+    held.iter().flatten().any(|m| m["t"] == "closed" && m["label"] == label)
 }
 
 pub(crate) fn engine_info_value(app: &AppHandle) -> Option<serde_json::Value> {

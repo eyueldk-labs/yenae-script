@@ -463,20 +463,22 @@ fn engine_busy(app: &AppHandle) -> bool {
 /// Has the engine leave its running scripts to the next one, then stops it. On an error
 /// nothing changed: the engine and its scripts go on as before.
 fn hand_over(app: &AppHandle) -> Result<(), String> {
-    crate::hold_script_events(app);
-    let body = serde_json::json!({ "windows": crate::script_ui::places(app) }).to_string();
-    let refused = match ask_engine(app, "POST", "/api/handover", &body, Duration::from_secs(40)) {
-        None => None,
-        Some(Err(e)) => Some(e),
-        Some(Ok(v)) if v["ok"] == true => None,
-        Some(Ok(v)) => Some(v["error"].as_str().unwrap_or("the engine didn't answer").to_string()),
-    };
-    if let Some(e) = refused {
-        crate::release_script_events(app);
-        return Err(e);
-    }
+    ask_to_hand_over(app).inspect_err(|_| crate::release_script_events(app))?;
     crate::stop_engine(app);
     Ok(())
+}
+
+/// Has the engine leave its running scripts to the next one. What happens in their windows
+/// is kept from here on, also when it can't.
+fn ask_to_hand_over(app: &AppHandle) -> Result<(), String> {
+    crate::hold_script_events(app);
+    let body = serde_json::json!({ "windows": crate::script_ui::places(app) }).to_string();
+    match ask_engine(app, "POST", "/api/handover", &body, Duration::from_secs(40)) {
+        None => Ok(()),
+        Some(Err(e)) => Err(e),
+        Some(Ok(v)) if v["ok"] == true => Ok(()),
+        Some(Ok(v)) => Err(v["error"].as_str().unwrap_or("the engine didn't answer").to_string()),
+    }
 }
 
 fn window_hidden(app: &AppHandle) -> bool {
@@ -592,9 +594,10 @@ async fn apply_small(app: &AppHandle, version: &str, notes: &str) -> Result<(), 
 /// Stops an engine that didn't come up right. Scripts it took over go on to the next one: it
 /// hands them over, or if it can't, what the engine before it left is still there.
 fn leave_engine(app: &AppHandle) {
-    let up = crate::engine_info_value(app).is_some();
-    if !up || hand_over(app).is_err() {
-        crate::hold_script_events(app);
+    crate::hold_script_events(app);
+    if crate::engine_info_value(app).is_some() && ask_to_hand_over(app).is_ok() {
+        crate::stop_engine(app);
+    } else {
         crate::kill_engine(app);
     }
 }

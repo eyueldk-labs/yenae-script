@@ -35,6 +35,8 @@ const procs = new Map<string, Subprocess>();
 let engine: Socket | null = null;
 /** The last engine's notes; set from `hold` until the engine that took over has settled. */
 let saved: { notes: unknown } | null = null;
+/** Whether the current engine has settled: if its own handover fails, its notes are for nobody. */
+let settled = true;
 /** What scripts said since those notes, or since `pause`. */
 let kept: RunMessage[] = [];
 let keptText = 0;
@@ -56,6 +58,12 @@ function said(msg: RunMessage) {
 function keepFrom(index: number) {
   kept = kept.slice(index);
   keptText = kept.reduce((n, m) => n + (m.t === "out" ? m.text.length : 0), 0);
+}
+
+/** Drops the last engine's notes and what was kept since: the current engine needs no fallback. */
+function forget() {
+  saved = null;
+  keepFrom(kept.length);
 }
 
 async function spawn({ run, cmd, cwd, env }: Extract<ToHost, { t: "spawn" }>) {
@@ -146,15 +154,13 @@ function handle(msg: ToHost) {
     case "resume": {
       const missed = kept.slice(pausedAt ?? kept.length);
       pausedAt = null;
-      saved = null;
-      keepFrom(kept.length);
+      if (settled) forget();
       missed.forEach(send);
       break;
     }
     case "settled":
-      if (pausedAt !== null) break;
-      saved = null;
-      keepFrom(kept.length);
+      settled = true;
+      if (pausedAt === null) forget();
       break;
     case "quit":
       quit();
@@ -167,6 +173,7 @@ function attach(socket: Socket) {
   engine = socket;
   clearTimeout(holdTimer);
   pausedAt = null;
+  settled = !saved;
   send({ t: "welcome", saved: saved?.notes ?? null });
   kept.forEach(send);
 }

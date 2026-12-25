@@ -33,9 +33,10 @@ function run(cmd: string[], cwd: string, env: Record<string, string> = {}) {
 
 async function until<T>(what: string, get: () => T | Promise<T>, seconds = 60): Promise<NonNullable<T>> {
   for (const end = Date.now() + seconds * 1000; ; await Bun.sleep(200)) {
-    const value = await Promise.resolve().then(get).catch(() => null);
+    let failed: unknown;
+    const value = await Promise.resolve().then(get).catch((e) => ((failed = e), null));
     if (value) return value;
-    if (Date.now() > end) throw new Error(`Waited ${seconds} s: ${what}`);
+    if (Date.now() > end) throw new Error(`Waited ${seconds} s: ${what}`, { cause: failed });
   }
 }
 
@@ -113,7 +114,10 @@ const user32 =
   }).symbols;
 function find(title: string) {
   if (!user32) throw new Error("Windows only");
-  return { user32, hwnd: user32.FindWindowW(null, ptr(Buffer.from(title + "\0", "utf16le"))) };
+  // Named, so it isn't freed before Windows has read it.
+  const text = Buffer.from(title + "\0", "utf16le");
+  const hwnd = user32.FindWindowW(null, ptr(text));
+  return { user32, hwnd: text.length ? hwnd : 0n };
 }
 const MINIMIZE = 6;
 const MAXIMIZE = 3;
@@ -194,10 +198,15 @@ try {
   console.log(`ok: small update. ${checkBeats(start, pid)}`);
 
   if (full) {
-    show("Maximized window", MAXIMIZE);
-    show("Minimized window", MINIMIZE);
-    await until("a window is minimized", () => look("Minimized window").minimized, 10);
-    await until("a window is maximized", () => look("Maximized window").maximized, 10);
+    for (const [title, how, state] of [["Maximized window", MAXIMIZE, "maximized"], ["Minimized window", MINIMIZE, "minimized"]] as const)
+      await until(`the ${title} is ${state}`, () => {
+        const now = look(title);
+        if (!now[state]) {
+          console.log(title, now);
+          show(title, how);
+        }
+        return now[state];
+      }, 10);
     // The person is in another program when the update comes.
     const other = Bun.spawn(["notepad.exe"]);
     await until("another program is in front", () => /notepad/i.test(inFront()), 20);

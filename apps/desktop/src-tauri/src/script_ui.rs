@@ -302,6 +302,9 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
         let _ = w.set_focus();
         return Ok(());
     }
+    if restoring && crate::closed_meanwhile(app, label) {
+        return Ok(());
+    }
     let url = if let Some(u) = msg.get("url").and_then(Value::as_str) {
         WebviewUrl::External(u.parse().map_err(|_| format!("Bad web address: {u}"))?)
     } else {

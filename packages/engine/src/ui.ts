@@ -123,10 +123,10 @@ export class Ui {
   }
 
   /** A script's request, answered over its channel. */
-  async fromScript(run: string, id: number, cmd: UiCommand) {
+  async fromScript(run: string, id: number, cmd: UiCommand, doing: Promise<unknown> = this.command(run, cmd)) {
     const request = { run, id, cmd };
     this.unanswered.add(request);
-    const answer = await this.command(run, cmd).then(
+    const answer = await doing.then(
       (value) => ({ value: value ?? null }),
       (e) => ({ error: e?.message ?? String(e) }),
     );
@@ -157,11 +157,18 @@ export class Ui {
 
   /** Carries on with what scripts have open, opening again what the update closed. */
   adopt(notes: UiNotes) {
+    const unanswered = new Set(notes.unanswered);
     for (const [label, item] of notes.items) {
       this.items.set(label, item);
-      this.reopen(label, item);
+      const reopened = this.reopen(label, item);
+      // The script still waits to hear that this opened: the shell may have done it by now, or not.
+      const asked = notes.unanswered.find(({ run, cmd }) => /\.open$/.test(cmd.op) && "id" in cmd && Ui.label(run, cmd.id) === label);
+      if (asked) {
+        unanswered.delete(asked);
+        this.fromScript(asked.run, asked.id, asked.cmd, reopened.then(() => null));
+      } else reopened.catch((e) => this.lost(item, e));
     }
-    for (const { run, id, cmd } of notes.unanswered) this.fromScript(run, id, cmd);
+    for (const { run, id, cmd } of unanswered) this.fromScript(run, id, cmd);
   }
 
   private async reopen(label: string, item: Item) {
@@ -174,14 +181,20 @@ export class Ui {
         if (opening.runtime) opening.runtime = await this.deps.runtime();
       }
       await this.request(opening);
-    } catch (e: any) {
+    } catch (e) {
+      // Closed by its script meanwhile: nothing is missing.
       if (this.items.get(label) !== item) return;
       this.items.delete(label);
-      this.deps.note?.(item.run, `Couldn't bring back ${item.name} after the update: ${e?.message ?? e}`);
-      if (item.kind === "window") {
-        this.changed(item.run);
-        this.toRun(item.run, { id: item.id, kind: "closed" });
-      }
+      throw e;
+    }
+  }
+
+  /** What a script had open couldn't be opened again. */
+  private lost(item: Item, e: unknown) {
+    this.deps.note?.(item.run, `Couldn't bring back ${item.name} after the update: ${e instanceof Error ? e.message : e}`);
+    if (item.kind === "window") {
+      this.changed(item.run);
+      this.toRun(item.run, { id: item.id, kind: "closed" });
     }
   }
 
