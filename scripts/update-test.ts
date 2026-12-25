@@ -49,7 +49,7 @@ const pubkey = readFileSync(`${keyFile}.pub`, "utf8");
 function build(version: string) {
   const config = join(work, `${version}.json`);
   writeFileSync(config, JSON.stringify({ version, plugins: { updater: { pubkey } } }));
-  run(["bun", "x", "tauri", "build", "--debug", ...(windows ? ["--bundles", "nsis"] : ["--no-bundle"]), "--config", config], desktop, signing);
+  run(["bun", "x", "tauri", "build", "--debug", ...(windows ? ["--features", "no-console", "--bundles", "nsis"] : ["--no-bundle"]), "--config", config], desktop, signing);
   if (!windows) return join(desktop, "src-tauri/target/debug/yenae-script");
   const setup = join(desktop, `src-tauri/target/debug/bundle/nsis/Yenae Script_${version}_x64-setup.exe`);
   cpSync(setup, join(work, `${version}-setup.exe`));
@@ -232,10 +232,11 @@ try {
     await Bun.sleep(2000);
     clearInterval(watching);
     clearInterval(watchingFront);
-    const now = { beat: look("Beat window"), small: look("Minimized window"), large: look("Maximized window") };
+    const now = { main: look("Yenae Script"), beat: look("Beat window"), small: look("Minimized window"), large: look("Maximized window") };
     console.log("after:", now);
     console.log("in front, in turn:", fronts);
     if (!/notepad/i.test(inFront())) throw new Error("The update took the person out of their program.");
+    if (now.main.visible) throw new Error("The main window opened by itself.");
     if (!now.beat.visible || now.beat.minimized) throw new Error("The script's window didn't come back.");
     if (!now.small.minimized || !now.small.visible) throw new Error("The minimized window didn't come back minimized.");
     if (!now.large.visible || !now.large.maximized) throw new Error("The maximized window didn't come back maximized.");

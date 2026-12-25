@@ -8,6 +8,9 @@ edition = "2021"
 name = "yenae_script_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+no-console = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

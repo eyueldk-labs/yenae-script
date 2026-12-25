@@ -557,6 +557,8 @@ pub fn run() {
                 .inner_size(1040.0, 700.0)
                 .min_inner_size(360.0, 420.0)
                 .visible(false)
+                // Or it takes the keyboard from the person's program while it is hidden.
+                .focused(false)
                 .center()
                 .build()?;
 

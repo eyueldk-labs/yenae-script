@@ -353,10 +353,14 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
     }
     if let Some(p) = place_before {
         let n = |key: &str| p.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        // Windows keeps minimized windows far off the screen: those are centered instead.
-        let minimized = p.get("minimized").and_then(Value::as_bool).unwrap_or(false);
-        b = if minimized { b.center() } else { b.position(n("x"), n("y")).inner_size(n("width"), n("height")) };
-        b = b.maximized(p.get("maximized").and_then(Value::as_bool).unwrap_or(false));
+        let was = |key: &str| p.get(key).and_then(Value::as_bool).unwrap_or(false);
+        // Windows keeps minimized windows far off the screen: those are centered instead. A
+        // maximized one has its screen's size, not the one it goes back to.
+        b = match (was("minimized"), was("maximized")) {
+            (true, _) => b.center(),
+            (_, true) => b.position(n("x"), n("y")),
+            _ => b.position(n("x"), n("y")).inner_size(n("width"), n("height")),
+        };
     }
     let front = in_front();
     let w = match b.build() {
@@ -367,7 +371,12 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
         }
     };
     if let Some(p) = place_before {
-        if visible && p.get("minimized").and_then(Value::as_bool).unwrap_or(false) {
+        let was = |key: &str| visible && p.get(key).and_then(Value::as_bool).unwrap_or(false);
+        // Not through the builder: opening without focus undoes it.
+        if was("maximized") {
+            let _ = w.maximize();
+        }
+        if was("minimized") {
             minimize_quietly(&w);
         }
         give_back_front(&w, front);
