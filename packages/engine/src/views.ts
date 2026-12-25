@@ -82,7 +82,7 @@ function runtimeVersion(from: string) {
   return h.digest("hex").slice(0, 16);
 }
 
-let devRuntime: Promise<string> | undefined;
+const devRuntimes = new Map<string, Promise<string>>();
 
 /**
  * The runtime's folder: bundled with the app, or built into the data folder in development
@@ -91,16 +91,19 @@ let devRuntime: Promise<string> | undefined;
 export function runtimeDir(dataDir: string): Promise<string> {
   const bundled = join(import.meta.dir, "view-runtime");
   if (existsSync(join(bundled, "view.js"))) return Promise.resolve(bundled);
-  return (devRuntime ??= (async () => {
-    const dir = join(dataDir, "view-runtime");
-    const want = runtimeVersion(sdkDir());
-    const have = existsSync(join(dir, "version.txt")) ? readFileSync(join(dir, "version.txt"), "utf8") : "";
-    if (have !== want) await buildRuntime(dir);
-    return dir;
-  })().catch((e) => {
-    devRuntime = undefined;
-    throw e;
-  }));
+  let runtime = devRuntimes.get(dataDir);
+  if (!runtime) {
+    runtime = (async () => {
+      const dir = join(dataDir, "view-runtime");
+      const want = runtimeVersion(sdkDir());
+      const have = existsSync(join(dir, "version.txt")) ? readFileSync(join(dir, "version.txt"), "utf8") : "";
+      if (have !== want) await buildRuntime(dir);
+      return dir;
+    })();
+    runtime.catch(() => devRuntimes.delete(dataDir));
+    devRuntimes.set(dataDir, runtime);
+  }
+  return runtime;
 }
 
 /** A built window: the folder the shell serves it from, and extra files mapped in by name. */

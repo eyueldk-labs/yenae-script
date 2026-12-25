@@ -41,6 +41,8 @@ export class Store {
 
   constructor(dataDir: string) {
     this.db = new Database(join(dataDir, "yenae-script.db"), { create: true });
+    // During an update the engine before this one can still be closing.
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS runs (
@@ -60,7 +62,7 @@ export class Store {
     `);
     // Scripts are grouped by package now: the hand-made groups and order of older versions go.
     this.db.run("DELETE FROM kv WHERE key LIKE 'layout:%'");
-    // Runs that were live when the app last quit can't be resumed.
+    // Runs that were live when the app last quit are over, unless an update left them running (resumeRun).
     this.db.run(
       "UPDATE runs SET status = 'stopped', ended_at = started_at, error = 'App closed during run' WHERE status IN ('running','waiting')",
     );
@@ -71,6 +73,11 @@ export class Store {
       "INSERT INTO runs (id, script, params, source, status, started_at) VALUES (?, ?, ?, ?, ?, ?)",
       [r.id, r.script, JSON.stringify(r.params), r.source, r.status, r.startedAt],
     );
+  }
+
+  /** A run that kept going through an update (opening the store marked it as stopped). */
+  resumeRun(r: RunSummary) {
+    this.db.run("UPDATE runs SET status = ?, ended_at = NULL, error = NULL WHERE id = ?", [r.status, r.id]);
   }
 
   finishRun(r: RunSummary, events: RunEvent[]) {

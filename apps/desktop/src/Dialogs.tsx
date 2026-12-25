@@ -205,7 +205,7 @@ function VersionRow() {
     ? "Updating…"
     : upd.ready
       ? upd.waiting
-        ? `Version ${upd.ready} installs as soon as your running scripts finish.`
+        ? `Version ${upd.ready} installs once the work under way is done.`
         : `Version ${upd.ready} is ready.`
       : upd.checking
         ? "Checking…"

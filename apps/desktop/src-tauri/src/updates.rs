@@ -12,9 +12,9 @@
 //! Which one applies is decided by the shell ID (`scripts/shell-id.ts`): a release's small
 //! update is listed under `bundle-<shell id>`, so only apps with that exact shell find it.
 //!
-//! Neither ever interrupts: both download in the background, and they apply when nothing is
-//! running and no schedule is due — straight away while the window is hidden in the tray,
-//! or when the person presses "Restart to update".
+//! Neither interrupts: both download in the background, and running scripts carry on through
+//! them (see `hand_over`, and host.ts in the engine). They apply by themselves when the
+//! person wouldn't notice (`unnoticed`), or when they press "Restart to update".
 
 use std::{
     borrow::Cow,
@@ -43,8 +43,17 @@ const BUNDLE_FEED: &str = "https://github.com/eyueldk-labs/yenae-script/releases
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 const FIRST_CHECK: Duration = Duration::from_secs(20);
 
-/// Debug builds can point at a local feed and check quickly, for testing updates:
-/// YENAE_BUNDLE_FEED=http://127.0.0.1:8787/bundle.json YENAE_CHECK_SECS=10
+/// Debug builds can point at local feeds and check quickly, for testing updates (see
+/// scripts/update-test.ts): YENAE_BUNDLE_FEED=http://127.0.0.1:8787/bundle.json
+/// YENAE_FULL_FEED=http://127.0.0.1:8787/latest.json YENAE_CHECK_SECS=10
+fn full_feed() -> Option<String> {
+    if cfg!(debug_assertions) {
+        std::env::var("YENAE_FULL_FEED").ok()
+    } else {
+        None
+    }
+}
+
 fn bundle_feed() -> String {
     #[cfg(debug_assertions)]
     if let Ok(f) = std::env::var("YENAE_BUNDLE_FEED") {
@@ -62,6 +71,8 @@ fn check_every() -> (Duration, Duration) {
 }
 const ENGINE_START_TIMEOUT: Duration = Duration::from_secs(30);
 const UI_START_TIMEOUT: Duration = Duration::from_secs(60);
+/// No keyboard or mouse for this long: the person is away.
+const AWAY: Duration = Duration::from_secs(5 * 60);
 
 // ---------------------------------------------------------------------------
 // Serving the interface from the active bundle
@@ -150,7 +161,7 @@ struct St {
     /// The small update in use, if any (otherwise the version built into the app).
     active: Option<String>,
     ready: Option<Ready>,
-    /// The person pressed "Restart to update" while something was running.
+    /// The person pressed "Restart to update" at a bad moment (see `engine_busy`).
     waiting: bool,
     applying: bool,
     checking: bool,
@@ -381,8 +392,11 @@ async fn check_inner(app: &AppHandle) -> Result<bool, String> {
     }
 
     // 2. The full installer.
-    let full = app
-        .updater_builder()
+    let mut builder = app.updater_builder();
+    if let Some(feed) = full_feed() {
+        builder = builder.endpoints(vec![tauri::Url::parse(&feed).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+    }
+    let full = builder
         .version_comparator(move |_, r| r.version > cur && !bad.contains(&r.version.to_string()))
         .build()
         .map_err(|e| e.to_string())?
@@ -417,34 +431,94 @@ fn unpack(root: &Path, version: &str, bytes: &[u8]) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 // Applying
 
-/// Asks the engine whether a restart would interrupt anything.
-fn engine_busy(app: &AppHandle) -> bool {
-    let Some(info) = crate::engine_info_value(app) else { return false };
-    let (Some(port), Some(token)) = (info["port"].as_u64(), info["token"].as_str()) else { return true };
+/// Sends the engine a request. `None`: there is no engine to ask.
+fn ask_engine(app: &AppHandle, method: &str, path: &str, body: &str, timeout: Duration) -> Option<Result<serde_json::Value, String>> {
     use std::io::{Read, Write};
-    let Ok(mut s) = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port as u16).into(), Duration::from_secs(3)) else {
-        return false;
+    let info = crate::engine_info_value(app)?;
+    let port = info["port"].as_u64()? as u16;
+    let token = info["token"].as_str()?;
+    let mut s = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(3)).ok()?;
+    let mut answer = || -> std::io::Result<serde_json::Value> {
+        s.set_read_timeout(Some(timeout))?;
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )?;
+        let mut buf = String::new();
+        s.read_to_string(&mut buf)?;
+        Ok(serde_json::from_str(buf.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(""))?)
     };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-    let req = format!("GET /api/busy HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n");
-    if s.write_all(req.as_bytes()).is_err() {
-        return true;
+    Some(answer().map_err(|e| e.to_string()))
+}
+
+/// Asks the engine whether a restart would interrupt anything (running scripts don't count).
+fn engine_busy(app: &AppHandle) -> bool {
+    match ask_engine(app, "GET", "/api/busy", "", Duration::from_secs(5)) {
+        None => false,
+        Some(answer) => answer.ok().and_then(|v| v["busy"].as_bool()).unwrap_or(true),
     }
-    let mut buf = String::new();
-    let _ = s.read_to_string(&mut buf);
-    let body = buf.split("\r\n\r\n").nth(1).unwrap_or("");
-    // An engine too old to answer is treated as busy: only the person can say "go".
-    serde_json::from_str::<serde_json::Value>(body).ok().and_then(|v| v["busy"].as_bool()).unwrap_or(true)
+}
+
+/// Has the engine leave its running scripts to the next one, then stops it. On an error
+/// nothing changed: the engine and its scripts go on as before.
+fn hand_over(app: &AppHandle) -> Result<(), String> {
+    ask_to_hand_over(app).inspect_err(|_| crate::release_script_events(app))?;
+    crate::stop_engine(app);
+    Ok(())
+}
+
+/// Has the engine leave its running scripts to the next one. What happens in their windows
+/// is kept from here on, also when it can't.
+fn ask_to_hand_over(app: &AppHandle) -> Result<(), String> {
+    crate::hold_script_events(app);
+    let body = serde_json::json!({ "windows": crate::script_ui::places(app) }).to_string();
+    match ask_engine(app, "POST", "/api/handover", &body, Duration::from_secs(40)) {
+        None => Ok(()),
+        Some(Err(e)) => Err(e),
+        Some(Ok(v)) if v["ok"] == true => Ok(()),
+        Some(Ok(v)) => Err(v["error"].as_str().unwrap_or("the engine didn't answer").to_string()),
+    }
 }
 
 fn window_hidden(app: &AppHandle) -> bool {
     app.get_webview_window("main").map(|w| !w.is_visible().unwrap_or(false)).unwrap_or(true)
 }
 
-/// The person pressed "Restart to update": now if nothing is running, else as soon as it isn't.
+/// How long the keyboard and mouse have been still. `None` where the system doesn't say.
+#[cfg(windows)]
+fn idle_for() -> Option<Duration> {
+    use windows_sys::Win32::{
+        System::SystemInformation::GetTickCount,
+        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+    };
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `last` is a valid LASTINPUTINFO with its size set, as the call requires.
+    let known = unsafe { GetLastInputInfo(&mut last) } != 0;
+    // SAFETY: takes nothing and can't fail.
+    known.then(|| Duration::from_millis(unsafe { GetTickCount() }.wrapping_sub(last.dwTime) as u64))
+}
+#[cfg(not(windows))]
+fn idle_for() -> Option<Duration> {
+    None
+}
+
+/// Whether the ready update can apply without the person noticing. A small one only reloads
+/// the main window. A full one also closes scripts' windows for a moment, so while one is
+/// showing it waits until the person is away.
+fn unnoticed(app: &AppHandle, full: bool) -> bool {
+    let away = || idle_for().is_some_and(|d| d >= AWAY);
+    window_hidden(app) && (!full || !crate::script_ui::any_visible(app) || away())
+}
+
+/// The person pressed "Restart to update": now, or as soon as it's a good moment.
 pub async fn apply_when_idle(app: &AppHandle) -> Result<(), String> {
+    {
+        let u = app.state::<Updates>();
+        let mut st = u.st.lock().unwrap();
+        st.waiting = st.ready.is_some();
+    }
     if engine_busy(app) {
-        app.state::<Updates>().st.lock().unwrap().waiting = true;
         emit(app);
         return Ok(());
     }
@@ -460,17 +534,26 @@ async fn apply(app: &AppHandle) -> Result<(), String> {
         }
         let Some(r) = st.ready.take() else { return Ok(()) };
         st.applying = true;
-        st.waiting = false;
         r
     };
     emit(app);
+    if let Err(e) = hand_over(app) {
+        // Something started since it was asked. It stays ready for the next good moment.
+        eprintln!("update put off: {e}");
+        let mut st = u.st.lock().unwrap();
+        st.ready.get_or_insert(ready);
+        st.applying = false;
+        drop(st);
+        emit(app);
+        return Ok(());
+    }
+    u.st.lock().unwrap().waiting = false;
     let result = match ready {
         Ready::Small { version, notes } => apply_small(app, &version, &notes).await,
         Ready::Full { version, notes, update, bytes } => {
             write_json(&u.root.join("whats-new.json"), &WhatsNew { version, notes });
             // Reopen the way it is now: hidden in the tray, or with the window showing.
             write_json(&u.root.join("relaunch.json"), &serde_json::json!({ "hidden": window_hidden(app) }));
-            crate::stop_engine(app);
             // On Windows this hands over to the installer, which reopens the app when done.
             match update.install(bytes.as_slice()) {
                 Ok(()) => app.restart(),
@@ -496,6 +579,7 @@ async fn apply_small(app: &AppHandle, version: &str, notes: &str) -> Result<(), 
     switch_to(app, Some(version)).await;
     if !came_up(app).await {
         u.mark_bad(version);
+        leave_engine(app);
         switch_to(app, previous.as_deref()).await;
         let _ = std::fs::remove_dir_all(u.root.join(version));
         return Err(format!("{version} didn't start, so the app went back to the version you had"));
@@ -507,10 +591,21 @@ async fn apply_small(app: &AppHandle, version: &str, notes: &str) -> Result<(), 
     Ok(())
 }
 
-/// Restarts the engine and reloads the window on `version` (`None`: the built-in one).
+/// Stops an engine that didn't come up right. Scripts it took over go on to the next one: it
+/// hands them over, or if it can't, what the engine before it left is still there.
+fn leave_engine(app: &AppHandle) {
+    crate::hold_script_events(app);
+    if crate::engine_info_value(app).is_some() && ask_to_hand_over(app).is_ok() {
+        crate::stop_engine(app);
+    } else {
+        crate::kill_engine(app);
+    }
+}
+
+/// Starts the engine and reloads the window on `version` (`None`: the built-in one). The
+/// engine before it was stopped.
 async fn switch_to(app: &AppHandle, version: Option<&str>) {
     let u = app.state::<Updates>();
-    crate::stop_engine(app);
     u.st.lock().unwrap().active = version.map(str::to_string);
     *u.ui_dir.write().unwrap() = version.map(|v| u.root.join(v).join("ui"));
     u.ui_ready.store(false, Ordering::SeqCst);
@@ -552,12 +647,13 @@ pub async fn watch_startup(app: AppHandle) {
     let current: Current = read_json(&u.root.join("current.json")).unwrap_or_default();
     let back = current.previous.filter(|p| p != &version && bundle_ok(&u.root.join(p)));
     write_json(&u.root.join("current.json"), &Current { version: back.clone(), previous: None });
+    leave_engine(&app);
     switch_to(&app, back.as_deref()).await;
     set_error(&app, Some(format!("{version} didn't start, so the app went back to the version you had")));
 }
 
-/// Checks a little after start and every few hours; applies a ready update as soon as nothing
-/// is running, by itself while the window is hidden, or when the person asked.
+/// Checks a little after start and every few hours; applies a ready update when the person
+/// won't notice, or when they asked.
 pub async fn run(app: AppHandle) {
     let (first, every) = check_every();
     tokio::time::sleep(first).await;
@@ -569,12 +665,12 @@ pub async fn run(app: AppHandle) {
         if due {
             let _ = check(&app).await;
         }
-        let (ready, waiting) = {
+        let (full, waiting) = {
             let u = app.state::<Updates>();
             let st = u.st.lock().unwrap();
-            (st.ready.is_some(), st.waiting)
+            (st.ready.as_ref().map(|r| matches!(r, Ready::Full { .. })), st.waiting)
         };
-        if ready && (waiting || window_hidden(&app)) && !engine_busy(&app) {
+        if full.is_some_and(|full| waiting || unnoticed(&app, full)) && !engine_busy(&app) {
             let _ = apply(&app).await;
         }
         tokio::time::sleep(Duration::from_secs(60).min(every)).await;

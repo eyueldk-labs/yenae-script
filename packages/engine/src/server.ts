@@ -62,7 +62,9 @@ export function serve(engine: Engine) {
         // An agent's question to the person can wait for a long time.
         server.timeout(req, 0);
         if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
-        const out = await handleMcp(engine, await req.json().catch(() => null));
+        const body = await req.json().catch(() => null);
+        engine.aiRequests++;
+        const out = await handleMcp(engine, body).finally(() => engine.aiRequests--);
         if (out === null) return new Response(null, { status: 202 });
         return json(req, out);
       }
@@ -80,6 +82,9 @@ export function serve(engine: Engine) {
             return json(req, engine.connectAiClient(body.id));
           case "/api/busy":
             return json(req, engine.busy());
+          case "/api/handover":
+            await engine.handOver(body.windows);
+            return json(req, { ok: true });
           case "/api/rescan":
             await engine.rescan();
             return json(req, engine.state());

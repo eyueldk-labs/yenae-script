@@ -1,6 +1,6 @@
 /**
  * Prepares what the desktop app bundles:
- *   - the engine and runner, built to apps/desktop/src-tauri/resources/engine/
+ *   - the engine, runner and scripts' host, built to apps/desktop/src-tauri/resources/engine/
  *   - the SDK source the engine copies into each workspace, and script windows' runtime and icons
  *   - a pinned Bun binary, as the Tauri sidecar binaries/bun-<target triple>
  *
@@ -19,10 +19,10 @@ const root = join(import.meta.dir, "..");
 const tauri = join(root, "apps/desktop/src-tauri");
 const out = join(tauri, "resources/engine");
 
-// 1. Engine + runner
+// 1. Engine, runner and the scripts' host
 rmSync(out, { recursive: true, force: true });
 const build = await Bun.build({
-  entrypoints: [join(root, "packages/engine/src/main.ts"), join(root, "packages/engine/src/runner.ts")],
+  entrypoints: ["main", "runner", "host"].map((f) => join(root, `packages/engine/src/${f}.ts`)),
   outdir: out,
   target: "bun",
 });

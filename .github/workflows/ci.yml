@@ -33,5 +33,18 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      # Most releases install in seconds; a change to the shell makes everyone's app close for
+      # the installer. That is sometimes needed, but never by accident (docs/release.md).
+      - name: Flag a change that needs the installer
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch -q --depth=1 origin "$BASE"
+          git worktree add -q "$RUNNER_TEMP/base" FETCH_HEAD
+          if [ "$(bun scripts/shell-id.ts)" != "$(bun "$RUNNER_TEMP/base/scripts/shell-id.ts")" ]; then
+            files=$(git diff --name-only FETCH_HEAD HEAD -- apps/desktop/src-tauri scripts/bun-version.ts scripts/shell-id.ts | tr '\n' ' ')
+            echo "::warning title=This release will need the installer::Installed apps will close for a moment to install it, because these changed: $files"
+          fi
       - run: bun run typecheck
       - run: bun test

@@ -10,7 +10,7 @@ export type UpdateStatus = {
   /** The ready version needs the installer (the window closes for a moment), not a quick restart. */
   full: boolean;
   notes: string | null;
-  /** "Restart to update" was pressed while a script was running: it waits for it to finish. */
+  /** "Restart to update" was pressed while a script was being written or starting: it waits for that. Running scripts carry on through an update. */
   waiting: boolean;
   applying: boolean;
   checking: boolean;
@@ -45,7 +45,7 @@ export function onUpdateStatus(cb: (s: UpdateStatus) => void): () => void {
 
 /** Looks for an update now. Resolves to whether one is ready. */
 export const checkUpdates = () => invoke<boolean>("check_updates");
-/** Restarts into the ready version now, or as soon as nothing is running. */
+/** Restarts into the ready version now, or once the work under way is done. */
 export const applyUpdate = () => invoke<void>("apply_update");
 
 /** Tells the shell this interface drew, so a freshly applied version is known to work. */

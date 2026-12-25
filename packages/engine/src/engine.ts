@@ -2,10 +2,11 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, s
 import { dirname, join, relative, resolve } from "node:path";
 import { uptime } from "node:os";
 import { Store, type ScheduleRow } from "./db";
+import { removeOldBuns } from "./hosts";
 import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
 import { findLegacy, packageStamp, scanWorkspace, type Project, type ScriptInfo } from "./scan";
-import { Ui } from "./ui";
+import { Ui, type WindowPlace } from "./ui";
 import { runtimeDir } from "./views";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
@@ -62,15 +63,10 @@ export class Engine {
     process.env.BUN_INSTALL_CACHE_DIR = join(dataDir, "packages");
     this.settings = this.loadSettings(overrides);
     this.store = new Store(dataDir);
-    this.runs = new Runs(this.store);
+    this.runs = new Runs(this.store, dataDir);
     this.ui = new Ui({
-      toRun: (run, event) => this.runs.toScript(run, { t: "uiEvent", event }),
-      script: (run) => {
-        const r = this.runs.live.get(run);
-        const script = r && this.scripts.find((s) => s.id === r.script);
-        const project = script && this.projects.find((p) => p.id === script.project);
-        return script && project ? { pkgDir: project.dir, name: script.name, icon: script.icon } : undefined;
-      },
+      send: (run, msg) => this.runs.toScript(run, msg),
+      script: (run) => this.runs.live.get(run)?.about,
       runtime: () => runtimeDir(this.dataDir),
       note: (run, text) => this.runs.note(run, text),
       windowsChanged: (run, windows) => this.runs.setWindows(run, windows),
@@ -125,6 +121,16 @@ export class Engine {
   onChange(fn: () => void) {
     this.changeListeners.add(fn);
     return () => this.changeListeners.delete(fn);
+  }
+
+  /**
+   * Takes over the scripts an update left running, with what they have open. Before start(),
+   * with the shell attached.
+   */
+  async adopt() {
+    await this.runs.adopt();
+    for (const r of this.runs.live.values()) if (r.source === "always") this.keepWatch(r.script, r.id);
+    removeOldBuns(this.dataDir);
   }
 
   start() {
@@ -190,8 +196,13 @@ export class Engine {
     } catch {
       return;
     }
-    this.runs.whenDone(run.id).then((r) => {
-      const own = this.ownStops.delete(run.id);
+    this.keepWatch(script, run.id);
+  }
+
+  /** Starts an always-on script again when this run of it ends. */
+  private keepWatch(script: string, runId: string) {
+    this.runs.whenDone(runId).then((r) => {
+      const own = this.ownStops.delete(runId);
       if (this.closing || !this.readAlwaysOn()[script]) return;
       // The person pressed Stop: that turns it off.
       if (r.status === "stopped" && !own) return this.setAlwaysOn(script, false);
@@ -292,8 +303,32 @@ export class Engine {
   stop() {
     this.closing = true;
     this.scheduler.stop();
-    this.runs.stopAll();
+    if (!this.handedOver) this.runs.quit();
     this.watcher?.close();
+  }
+
+  // ---- updates: the next engine carries on with the running scripts ----
+  private handedOver = false;
+
+  /**
+   * Leaves the running scripts to the next engine, which the app starts right after (see
+   * host.ts). From here on this one starts nothing. Throws, and carries on, if it can't now.
+   */
+  async handOver(places: Record<string, WindowPlace> = {}) {
+    const { reason } = this.busy();
+    if (reason) throw new Error(`Can't update right now: ${reason}.`);
+    this.closing = true;
+    this.scheduler.stop();
+    this.ui.setPlaces(places);
+    try {
+      await this.runs.handOver();
+      this.handedOver = true;
+    } catch (e) {
+      this.closing = false;
+      this.scheduler.start();
+      this.startAlwaysOn();
+      throw e;
+    }
   }
 
   private openWorkspace() {
@@ -368,6 +403,7 @@ export class Engine {
   }
 
   run(scriptId: string, params: Record<string, unknown>, source: RunSource) {
+    if (this.closing) throw new Error("Yenae Script is updating. Try again in a moment.");
     const script = this.script(scriptId);
     if (script.error) throw new Error(`Can't run ${script.id}: ${script.error}`);
     const project = this.projects.find((p) => p.id === script.project)!;
@@ -421,19 +457,17 @@ export class Engine {
     };
   }
 
+  /** AI apps' requests being answered: a restart would leave them without the answer. */
+  aiRequests = 0;
+
   /**
    * Whether now is a bad moment to restart the engine (the app asks before applying an
-   * update): a script is running or waiting for an answer, or a schedule is due soon.
+   * update). Running scripts are fine: they carry on through it. So are schedules: one that
+   * comes due meanwhile runs as soon as the new engine is up.
    */
-  busy(withinMs = 5 * 60_000): { busy: boolean; reason?: string } {
-    const live = [...this.runs.live.values()];
-    if (live.some((r) => r.source !== "agent")) return { busy: true, reason: "a script is running" };
-    // Restarting would cut an agent off halfway through changing a script.
-    if (live.length) return { busy: true, reason: "a script is being written" };
-    const soon = Date.now() + withinMs;
-    const due = this.store.schedules().find((s) => s.enabled && s.nextRun !== null && s.nextRun <= soon);
-    if (due) return { busy: true, reason: "a schedule is about to run" };
-    return { busy: false };
+  busy(): { busy: boolean; reason?: string } {
+    const reason = this.runs.stuckHere ?? (this.aiRequests ? "an AI app is using it" : null);
+    return reason ? { busy: true, reason } : { busy: false };
   }
 
   private projectOf(scriptId: string) {

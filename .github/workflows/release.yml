@@ -3,8 +3,8 @@
 # updates. Everything goes into a draft first and is published at the end, so an app
 # never sees half a release.
 #
-# Runs by itself once every check on a new main commit is green (ci, and shell when it
-# ran): the version goes up by one patch and the notes are the commit titles. You can
+# Runs by itself once every check on a new main commit is green (ci, and shell and update
+# when they ran): the version goes up by one patch and the notes are the commit titles. You can
 # also push a version tag (v0.2.0) or start it by hand from the Actions tab (type the
 # version and, ideally, what's new in plain words).
 #
@@ -14,7 +14,7 @@ name: release
 on:
   # A main commit's checks finished; the gate in prepare releases only when all are green.
   workflow_run:
-    workflows: [ci, shell]
+    workflows: [ci, shell, update]
     types: [completed]
     branches: [main]
   push:
@@ -47,7 +47,7 @@ jobs:
       sha: ${{ steps.gate.outputs.sha }}
     steps:
       # By hand or by tag: always. After a main commit's checks: only when every check on
-      # that exact commit finished green and it isn't released yet. ci and shell each
+      # that exact commit finished green and it isn't released yet. ci, shell and update each
       # trigger this, so the one that finishes last does the release.
       - id: gate
         name: Gate
@@ -63,7 +63,7 @@ jobs:
           echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
           if [ "$RUN_EVENT" != "push" ]; then echo "Not a push to main: nothing to release."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RUN_SHA&event=push&per_page=100" \
-            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "shell")]')
+            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "shell" or .name == "update")]')
           echo "$runs" | jq -r '.[] | "\(.name): \(.status) \(.conclusion)"'
           if [ "$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')" != 0 ]; then
             echo "Another check is still running; its finish releases this commit."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0

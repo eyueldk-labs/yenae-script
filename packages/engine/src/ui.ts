@@ -12,20 +12,34 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RunWindow } from "./runs";
+import type { ToRunner } from "./protocol";
 import { ICONS, type UiCommand, type UiEvent, type WindowSpec } from "@yenae/script";
 import { buildView } from "./views";
 
-/** Engine -> shell. */
+/** Where a window was when an update closed it, in logical pixels (as the shell reported it). */
+export interface WindowPlace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  minimized: boolean;
+  maximized: boolean;
+}
+
+/**
+ * Engine -> shell. `restore` marks something an update may have closed: the shell leaves it
+ * alone if it is still there, and otherwise opens it without taking the focus.
+ */
 export type ToShell =
-  | { op: "window.open"; req: number; label: string; run: string; dir?: string; entry?: string; files?: Record<string, string>; runtime?: string; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
+  | { op: "window.open"; req: number; restore?: true; place?: WindowPlace; label: string; run: string; dir?: string; entry?: string; files?: Record<string, string>; runtime?: string; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
   | { op: "window.set"; label: string; options: Partial<WindowSpec> }
   | { op: "window.send"; label: string; msg: { kind: "state"; state: unknown } | { kind: "emit"; name: string; data: unknown } | { kind: "reply"; call: number; value?: unknown; error?: string } }
   | { op: "window.focus"; label: string }
   | { op: "window.close"; label: string }
-  | { op: "tray.open"; req: number; label: string; run: string; icon: string; tooltip?: string; menu?: unknown[] }
+  | { op: "tray.open"; req: number; restore?: true; label: string; run: string; icon: string; tooltip?: string; menu?: unknown[] }
   | { op: "tray.set"; label: string; icon?: string; tooltip?: string; menu?: unknown[] }
   | { op: "tray.close"; label: string }
-  | { op: "hotkey.open"; req: number; label: string; run: string; keys: string }
+  | { op: "hotkey.open"; req: number; restore?: true; label: string; run: string; keys: string }
   | { op: "hotkey.close"; label: string }
   | { op: "notify"; title: string; body?: string }
   | { op: "clipboard"; req: number; text?: string }
@@ -40,6 +54,8 @@ export type FromShell =
   | { t: "tray"; label: string; kind: "click" } | { t: "tray"; label: string; kind: "menu"; item: number }
   | { t: "hotkey"; label: string };
 
+type Opening = Extract<ToShell, { op: `${string}.open` }>;
+
 interface Item {
   run: string;
   id: string;
@@ -51,11 +67,20 @@ interface Item {
   title?: string;
   /** The window isn't showing, but its script still has it. */
   hidden?: boolean;
+  /** How to open it again as it is now, for after an update. Set once it is open. */
+  opening?: Opening;
+}
+
+/** What the next engine needs to carry on with runs' windows, tray icons and hotkeys. */
+export interface UiNotes {
+  items: [label: string, item: Item][];
+  /** Requests the script still waits on; they are made again. */
+  unanswered: { run: string; id: number; cmd: UiCommand }[];
 }
 
 export interface UiDeps {
-  /** Sends an event to a run's script process. */
-  toRun(run: string, event: UiEvent): void;
+  /** Sends a message to a run's script process. */
+  send(run: string, msg: ToRunner): void;
   /** The running script's package folder and tile icon. */
   script(run: string): { pkgDir: string; name: string; icon?: string } | undefined;
   /** The runtime folder (React and the view helpers). */
@@ -78,7 +103,9 @@ export class Ui {
   private shell?: (msg: ToShell) => void;
   private items = new Map<string, Item>();
   private replies = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void }>();
-  private nextReq = 1;
+  /** Not from 1: the shell can still answer the engine before this one. */
+  private nextReq = Date.now();
+  private unanswered = new Set<UiNotes["unanswered"][number]>();
 
   constructor(private deps: UiDeps) {}
 
@@ -93,6 +120,86 @@ export class Ui {
 
   static label(run: string, id: string) {
     return `s-${run.replace(/[^a-zA-Z0-9]/g, "").slice(0, 24)}-${id.replace(/[^a-zA-Z0-9]/g, "")}`;
+  }
+
+  /** A script's request, answered over its channel. */
+  async fromScript(run: string, id: number, cmd: UiCommand, doing: Promise<unknown> = this.command(run, cmd)) {
+    const request = { run, id, cmd };
+    this.unanswered.add(request);
+    const answer = await doing.then(
+      (value) => ({ value: value ?? null }),
+      (e) => ({ error: e?.message ?? String(e) }),
+    );
+    this.unanswered.delete(request);
+    this.deps.send(run, { t: "uiDone", id, ...answer });
+  }
+
+  /** Waits a moment for scripts' requests to be answered. */
+  async idle(ms = 3000) {
+    for (const end = Date.now() + ms; this.unanswered.size && Date.now() < end; ) await Bun.sleep(20);
+  }
+
+  /** What the next engine needs for these runs (see adopt). */
+  notes(runs: ReadonlySet<string>): UiNotes {
+    return {
+      items: [...this.items].filter(([, i]) => i.opening && runs.has(i.run)),
+      unanswered: [...this.unanswered].filter((u) => runs.has(u.run)),
+    };
+  }
+
+  /** Where the shell says windows are, so they come back there. */
+  setPlaces(places: Record<string, WindowPlace>) {
+    for (const [label, place] of Object.entries(places)) {
+      const opening = this.items.get(label)?.opening;
+      if (opening?.op === "window.open") opening.place = place;
+    }
+  }
+
+  /** Carries on with what scripts have open, opening again what the update closed. */
+  adopt(notes: UiNotes) {
+    const unanswered = new Set(notes.unanswered);
+    for (const [label, item] of notes.items) {
+      this.items.set(label, item);
+      const reopened = this.reopen(label, item);
+      // The script still waits to hear that this opened: the shell may have done it by now, or not.
+      const asked = notes.unanswered.find(({ run, cmd }) => /\.open$/.test(cmd.op) && "id" in cmd && Ui.label(run, cmd.id) === label);
+      if (asked) {
+        unanswered.delete(asked);
+        this.fromScript(asked.run, asked.id, asked.cmd, reopened.then(() => null));
+      } else reopened.catch((e) => this.lost(item, e));
+    }
+    for (const { run, id, cmd } of unanswered) this.fromScript(run, id, cmd);
+  }
+
+  private async reopen(label: string, item: Item) {
+    const opening = { ...item.opening!, restore: true as const };
+    try {
+      if (opening.op === "window.open") {
+        opening.options = { ...opening.options, visible: !item.hidden };
+        opening.init = { ...opening.init, state: item.state ?? null };
+        // The update brought its own.
+        if (opening.runtime) opening.runtime = await this.deps.runtime();
+      }
+      await this.request(opening);
+    } catch (e) {
+      // Closed by its script meanwhile: nothing is missing.
+      if (this.items.get(label) !== item) return;
+      this.items.delete(label);
+      throw e;
+    }
+  }
+
+  /** What a script had open couldn't be opened again. */
+  private lost(item: Item, e: unknown) {
+    this.deps.note?.(item.run, `Couldn't bring back ${item.name} after the update: ${e instanceof Error ? e.message : e}`);
+    if (item.kind === "window") {
+      this.changed(item.run);
+      this.toRun(item.run, { id: item.id, kind: "closed" });
+    }
+  }
+
+  private toRun(run: string, event: UiEvent) {
+    this.deps.send(run, { t: "uiEvent", event });
   }
 
   /** A script's request. Resolves with its result; throws a plain error the script sees. */
@@ -128,14 +235,16 @@ export class Ui {
         const name = `the window “${base.options.title}”`;
         this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null, name, title: base.options.title, hidden: base.options.visible === false });
         try {
+          let opening: Opening;
           if (url) {
             if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
-            await this.request({ op: "window.open", req: 0, ...base, url });
+            opening = { op: "window.open", req: 0, ...base, url };
           } else {
             const runtime = await this.deps.runtime();
             const built = await buildView(view ?? html!, s.pkgDir, runtime, viewExport);
-            await this.request({ op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime });
+            opening = { op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime };
           }
+          await this.open(label, opening);
         } catch (e) {
           this.items.delete(label);
           throw e;
@@ -148,6 +257,7 @@ export class Ui {
         if (!item) return null;
         const { state, ...options } = cmd.options;
         if (Object.keys(options).length) send({ op: "window.set", label, options });
+        if (item.opening?.op === "window.open") Object.assign(item.opening.options, options);
         if (options.visible !== undefined) this.setHidden(item, !options.visible);
         if (options.title !== undefined && options.title !== item.title) {
           item.title = options.title;
@@ -185,7 +295,7 @@ export class Ui {
         const icon = this.icon(cmd.options.icon ?? { name: s.icon && (ICONS as readonly string[]).includes(s.icon) ? s.icon : "zap" });
         this.items.set(label, { run, id: cmd.id, kind: "tray", name: "its tray icon" });
         try {
-          await this.request({ op: "tray.open", req: 0, label, run, icon, tooltip: cmd.options.tooltip ?? s.name, menu: cmd.options.menu });
+          await this.open(label, { op: "tray.open", req: 0, label, run, icon, tooltip: cmd.options.tooltip ?? s.name, menu: cmd.options.menu });
         } catch (e) {
           this.items.delete(label);
           throw e;
@@ -193,9 +303,14 @@ export class Ui {
         this.deps.note?.(run, "Added its tray icon.");
         return null;
       }
-      case "tray.set":
-        if (item) send({ op: "tray.set", label, icon: cmd.options.icon && this.icon(cmd.options.icon), tooltip: cmd.options.tooltip, menu: cmd.options.menu });
+      case "tray.set": {
+        if (!item) return null;
+        const { tooltip, menu } = cmd.options;
+        const icon = cmd.options.icon && this.icon(cmd.options.icon);
+        send({ op: "tray.set", label, icon, tooltip, menu });
+        if (item.opening?.op === "tray.open") Object.assign(item.opening, icon && { icon }, tooltip !== undefined && { tooltip }, menu && { menu });
         return null;
+      }
       case "tray.close":
         if (item) {
           this.items.delete(label);
@@ -206,7 +321,7 @@ export class Ui {
       case "hotkey.open": {
         this.items.set(label, { run, id: cmd.id, kind: "hotkey", name: `the hotkey ${cmd.keys}` });
         try {
-          await this.request({ op: "hotkey.open", req: 0, label, run, keys: String(cmd.keys) });
+          await this.open(label, { op: "hotkey.open", req: 0, label, run, keys: String(cmd.keys) });
         } catch (e) {
           this.items.delete(label);
           throw e;
@@ -236,7 +351,7 @@ export class Ui {
     }
     const item = this.items.get(msg.label);
     if (!item) return;
-    const to = (e: UiEvent) => this.deps.toRun(item.run, e);
+    const to = (e: UiEvent) => this.toRun(item.run, e);
     if (msg.t === "closed") {
       this.items.delete(msg.label);
       this.changed(item.run);
@@ -296,6 +411,14 @@ export class Ui {
   /** What the shell shows of a run (for tests and the app's state). */
   labels(run?: string) {
     return [...this.items].filter(([, i]) => !run || i.run === run).map(([l]) => l);
+  }
+
+  /** Opens something and remembers how, for after an update. */
+  private async open(label: string, opening: Opening) {
+    const item = this.items.get(label);
+    // Before the shell answers: the script may already change it.
+    if (item) item.opening = opening;
+    await this.request(opening);
   }
 
   private request(msg: Extract<ToShell, { req: number }>) {

@@ -8,6 +8,9 @@ edition = "2021"
 name = "yenae_script_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+no-console = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -28,6 +31,9 @@ serde = { version = "1", features = ["derive"] }
 semver = "1"
 tokio = { version = "1", features = ["time"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 codegen-units = 1

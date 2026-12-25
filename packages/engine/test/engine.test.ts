@@ -149,13 +149,13 @@ test("state carries each script's last run", () => {
   expect(engine.state().lastRuns["p#ask"]?.script).toBe("p#ask");
 });
 
-test("busy while a run is live", async () => {
+test("busy only while a run is starting: a running script carries on through an update", async () => {
   const run = engine.run("p#ask", {}, "manual");
-  expect(engine.busy()).toEqual({ busy: true, reason: "a script is running" });
+  expect(engine.busy()).toEqual({ busy: true, reason: "a script is starting" });
   for (let i = 0; i < 100 && !engine.runs.live.get(run.id)?.pendingAsk; i++) await Bun.sleep(50);
+  expect(engine.busy()).toEqual({ busy: false });
   engine.runs.stop(run.id);
   await engine.runs.whenDone(run.id);
-  expect(engine.busy().reason).not.toBe("a script is running");
 }, 30_000);
 
 test("an agent's work shows as a run of the script: steps, messages, done", async () => {
