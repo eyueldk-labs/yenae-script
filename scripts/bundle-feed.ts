@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { shellId } from "./shell-id";
 
 const [version, zip, url, notesFile, out] = process.argv.slice(2);
-if (!out) throw new Error("usage: bun scripts/bundle-feed.ts <version> <zip> <zip url> <notes file> <out json>");
+if (!version || !zip || !url || !notesFile || !out) throw new Error("usage: bun scripts/bundle-feed.ts <version> <zip> <zip url> <notes file> <out json>");
 const feed = {
   version,
   notes: readFileSync(notesFile, "utf8").trim(),

@@ -5,6 +5,7 @@
   "dependencies": {
     "@yenae/script": "workspace:*",
     "croner": "11.2.0",
-    "tailwindcss": "^4"
+    "tailwindcss": "^4",
+    "typeid-js": "1.2.0"
   }
 }

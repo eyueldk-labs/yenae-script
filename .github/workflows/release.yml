@@ -1,7 +1,7 @@
 # Makes a release: installers for Windows and Linux, the small update (engine +
 # interface) that most installed apps take instead, and the files apps check for
-# updates. Everything goes into a draft first and is published at the end, so an app
-# never sees half a release.
+# updates. Everything goes into a draft first and is published at the end, once the tests
+# pass on both systems and the draft's own files work, so an app never sees half a release.
 #
 # Runs by itself once every check on a new main commit is green (ci, and shell and update
 # when they ran): the version goes up by one patch and the notes are the commit titles. You can
@@ -38,7 +38,7 @@ jobs:
   # Decides whether to release, and which commit.
   gate:
     runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
-    timeout-minutes: 5
+    timeout-minutes: 2
     permissions:
       contents: read
       actions: read
@@ -91,7 +91,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
-    timeout-minutes: 10
+    timeout-minutes: 2
     permissions:
       contents: write
     outputs:
@@ -173,11 +173,10 @@ jobs:
           name: notes
           path: notes.md
 
-  # Tests run on their own, so a failing test on a new platform still leaves an
-  # installer to try; the red job says what broke.
+  # The tests on both systems, next to the builds to save time. A failure leaves the release a draft.
   test:
     needs: prepare
-    timeout-minutes: 20
+    timeout-minutes: 4
     strategy:
       fail-fast: false
       matrix:
@@ -190,13 +189,18 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun test
+      - run: bun run test
 
   build:
     needs: prepare
-    timeout-minutes: 60
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -216,6 +220,11 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -248,10 +257,11 @@ jobs:
           releaseId: ${{ needs.prepare.outputs.release_id }}
           includeUpdaterJson: true
 
-  # The small update, the update feeds, fixed-name downloads, then publish.
+  # The small update, the update feeds and fixed-name downloads go into the draft. It is
+  # checked there, published as it is, and checked again where apps get it.
   publish:
-    needs: [prepare, build]
-    timeout-minutes: 20
+    needs: [prepare, test, build]
+    timeout-minutes: 5
     runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
     permissions:
       contents: write
@@ -265,7 +275,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: notes
       - run: bun install --frozen-lockfile
@@ -293,7 +303,24 @@ jobs:
           cp dl/*_x64-setup.exe out/Yenae-Script-Setup.exe
           cp dl/*_amd64.AppImage out/Yenae-Script.AppImage
           cp dl/*_amd64.deb out/yenae-script.deb
-      - name: Upload and publish
+      - name: Upload to the draft
+        run: gh release upload "v$V" out/yenae-bundle-$V.zip out/bundle.json out/latest.json out/Yenae-Script-Setup.exe out/Yenae-Script.AppImage out/yenae-script.deb --clobber
+      - name: Check the draft
         run: |
-          gh release upload "v$V" out/yenae-bundle-$V.zip out/bundle.json out/latest.json out/Yenae-Script-Setup.exe out/Yenae-Script.AppImage out/yenae-script.deb --clobber
+          gh release download "v$V" --dir draft --pattern "*.json" --pattern "yenae-bundle-*.zip" --pattern "*_${V}_x64-setup.exe" --pattern "*_${V}_amd64.AppImage" --pattern "*_${V}_amd64.deb"
+          bun scripts/live-check.ts "$V" draft
+      - name: Publish
+        id: publish
+        run: |
+          echo "previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
           gh release edit "v$V" --draft=false --latest
+      - name: Check what is live
+        run: bun scripts/live-check.ts "$V"
+      - name: Go back to the release before
+        if: failure() && steps.publish.outcome == 'success' && steps.publish.outputs.previous != ''
+        env:
+          PREVIOUS: ${{ steps.publish.outputs.previous }}
+        run: |
+          gh release edit "v$V" --prerelease
+          gh release edit "$PREVIOUS" --latest
+          echo "::error::$V didn't work once it was live, so apps and downloads get $PREVIOUS again."

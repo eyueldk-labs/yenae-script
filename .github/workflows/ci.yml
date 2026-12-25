@@ -1,4 +1,4 @@
-# Fast checks for pull requests and main: type check and tests. Installers are built
+# Fast checks for pull requests and main: lint, types, tests and the interface's build. Installers are built
 # by hand (build.yml) or on release, so this stays quick.
 name: ci
 
@@ -20,14 +20,19 @@ permissions:
 jobs:
   check:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
-    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # By hand it also runs on Windows, to try a branch there; a release always tests both.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }} # free for this public repo, which must never use our own CI server
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -46,5 +51,7 @@ jobs:
             files=$(git diff --name-only FETCH_HEAD HEAD -- apps/desktop/src-tauri scripts/bun-version.ts scripts/shell-id.ts | tr '\n' ' ')
             echo "::warning title=This release will need the installer::Installed apps will close for a moment to install it, because these changed: $files"
           fi
+      - run: bun run lint
       - run: bun run typecheck
-      - run: bun test
+      - run: bun run test
+      - run: bun run --cwd apps/desktop vite build

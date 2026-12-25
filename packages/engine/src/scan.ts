@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, extname, join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { OLD_API, type ScriptMeta } from "@yenae/script";
 import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
@@ -109,7 +109,7 @@ export function findLegacy(workspace: string): string[] {
     }
     for (const e of entries) {
       const p = join(dir, e.name);
-      if (e.isFile() && /\.[mc]?[tj]sx?$/.test(e.name) && !/\.d\.ts$/.test(e.name)) {
+      if (e.isFile() && /\.[mc]?[tj]sx?$/.test(e.name) && !e.name.endsWith(".d.ts")) {
         try {
           if (/\bdefineScript\s*\(/.test(readFileSync(p, "utf8"))) out.push(toPosix(relative(workspace, p)));
         } catch {}

@@ -19,7 +19,7 @@ if (!version || !out) throw new Error("usage: bun scripts/bundle.ts <version> <o
 const root = join(import.meta.dir, "..");
 const engine = join(root, "apps/desktop/src-tauri/resources/engine");
 const ui = join(root, "apps/desktop/dist");
-for (const [what, dir] of [["engine (run prepare.ts)", join(engine, "main.js")], ["UI (run the UI build)", join(ui, "index.html")]]) {
+for (const [what, dir] of [["engine (run prepare.ts)", join(engine, "main.js")], ["UI (run the UI build)", join(ui, "index.html")]] as const) {
   if (!existsSync(dir)) throw new Error(`missing ${what}: ${dir}`);
 }
 

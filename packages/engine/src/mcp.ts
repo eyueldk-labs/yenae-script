@@ -7,6 +7,7 @@ import { dirname } from "node:path";
 import type { Engine } from "./engine";
 import { AGENTS_MD } from "./workspace";
 import { insideWorkspace } from "./paths";
+import { runId } from "./ids";
 import type { RunEvent } from "./db";
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
@@ -111,7 +112,7 @@ export function mcpTools(engine: Engine): Tool[] {
       call: async ({ run_id, question, options }) => {
         const opts = Array.isArray(options) ? options.map(String).filter(Boolean) : [];
         const answer = await engine.runs.askFromAgent(
-          String(run_id),
+          runId(run_id),
           opts.length ? { kind: "select", message: String(question), options: opts.map((o) => ({ value: o, label: o })) } : { kind: "text", message: String(question) },
         );
         return { answer };
@@ -139,7 +140,7 @@ export function mcpTools(engine: Engine): Tool[] {
       name: "get_run",
       description: "Status and output of a run, optionally waiting for it to finish.",
       inputSchema: obj({ run: str("Run id"), wait_seconds: { type: "number" } }, ["run"]),
-      call: ({ run, wait_seconds }) => runReport(run, wait_seconds ?? 0),
+      call: ({ run, wait_seconds }) => runReport(runId(run), wait_seconds ?? 0),
     },
     {
       name: "answer_question",
@@ -152,7 +153,8 @@ export function mcpTools(engine: Engine): Tool[] {
         },
         ["run", "value"],
       ),
-      call: ({ run, value, wait_seconds }) => {
+      call: ({ run: id, value, wait_seconds }) => {
+        const run = runId(id);
         const live = engine.runs.live.get(run);
         if (!live?.pendingAsk) throw new Error("That run isn't waiting for an answer.");
         engine.runs.answer(run, live.pendingAsk.id, value);
@@ -163,7 +165,8 @@ export function mcpTools(engine: Engine): Tool[] {
       name: "stop_run",
       description: "Stop a running script.",
       inputSchema: obj({ run: str("Run id") }, ["run"]),
-      call: async ({ run }) => {
+      call: async ({ run: id }) => {
+        const run = runId(id);
         engine.runs.stop(run);
         return runReport(run, 5);
       },

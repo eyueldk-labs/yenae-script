@@ -19,9 +19,11 @@ The workflow:
 
 1. **gate** decides whether to release and which commit (always yes when started by hand or by tag).
 2. **prepare** opens a draft release `v<version>` with the notes.
-3. **test** runs typecheck and `bun test` on Linux and Windows (it doesn't block the builds; a red test says what broke).
+3. **test** runs the type check and tests on Linux and Windows, next to the builds. If it fails, nothing is published.
 4. **build** makes the Windows `.exe` setup and the Linux `.AppImage` and `.deb`, signed for the updater, into the draft.
-5. **publish** builds the small update (engine + interface, `yenae-bundle-<version>.zip`, about 230 KB), signs it, writes `bundle.json`, adds fixed-name copies of the installers, and publishes the release. Nothing is visible to installed apps until this last step.
+5. **publish** builds the small update (engine + interface, `yenae-bundle-<version>.zip`, about 230 KB), signs it, writes `bundle.json`, and adds fixed-name copies of the installers, all in the draft. It checks the draft (`scripts/live-check.ts`: versions, signatures, and that the update's engine starts and runs a script), publishes those same files, and checks them again at the addresses apps use. If that last check fails, the release before becomes the newest again and the run goes red. Nothing is visible to installed apps until the draft has passed.
+
+There is no `release` branch: installed apps pull from GitHub Releases, and each release's tag names the exact commit that was tested.
 
 ## Updates
 

@@ -43,7 +43,7 @@ Unrelated to the Yenae bot platform. It shares no code, branding or assets with 
 - Follows the system light or dark theme.
 - UI text is short and plain.
 - Simplicity and reliability come before features.
-- Verified on Linux only. Windows and macOS builds have not been run yet.
+- Every release is built and tested on Windows and Linux. macOS is not built yet.
 
 ## Brand Commitments
 
@@ -54,7 +54,7 @@ Unrelated to the Yenae bot platform. It shares no code, branding or assets with 
 
 - Example workspace: `examples/workspace` (`chrome-tools` (its `src/scripts/update-extension.ts`) mirrors an unpacked Chrome extension from a zip URL every 10 minutes; `demo` exports hello and diskUsage).
 - App icon: `apps/desktop/src-tauri/icons/icon.svg`.
-- No users, testimonials, or release yet. Do not invent any.
+- Released on GitHub, with updates that install themselves. No testimonials; do not invent any.
 
 ## Product Principles
 

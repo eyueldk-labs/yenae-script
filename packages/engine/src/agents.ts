@@ -480,7 +480,7 @@ export function agentModels(agentId: string): Promise<Model[]> {
 export function parsePick(v: unknown): AgentPick {
   const p: any = typeof v === "string" ? { harness: v } : v;
   if (!p || typeof p.harness !== "string") throw new Error("Pick who should do it.");
-  const word = (x: unknown) => (typeof x === "string" && /^[\w.:/@\[\]-]{1,120}$/.test(x) ? x : undefined);
+  const word = (x: unknown) => (typeof x === "string" && /^[\w.:/@[\]-]{1,120}$/.test(x) ? x : undefined);
   return { harness: p.harness, model: word(p.model), effort: word(p.effort) };
 }
 

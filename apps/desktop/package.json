@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "bun ../../scripts/typecheck.ts apps/desktop && vite build",
     "tauri": "tauri",
     "prepare:app": "bun ../../scripts/prepare.ts"
   },
@@ -24,7 +24,7 @@
     "@tauri-apps/plugin-notification": "^2",
     "@tauri-apps/plugin-opener": "^2",
     "cronstrue": "3.71.0",
-    "dompurify": "^3",
+    "dompurify": "^3.5.2",
     "lucide-react": "0.468.0",
     "marked": "^15",
     "react": "^19",
@@ -35,7 +35,6 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^5",
-    "typescript": "^5.9",
     "vite": "^7"
   }
 }
