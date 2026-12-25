@@ -26,6 +26,8 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_notification::NotificationExt;
 
+use crate::widgets;
+
 /// The scheme script windows are served from.
 pub const SCHEME: &str = "yenae";
 
@@ -112,14 +114,7 @@ fn handle(app: &AppHandle, msg: &Value) -> Result<(), String> {
             }
             Ok(())
         }
-        "window.focus" => {
-            if let Some(w) = app.get_webview_window(label) {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-            Ok(())
-        }
+        "window.focus" => widgets::reveal(app, label).map_err(err),
         "window.close" => {
             forget(app, label);
             if let Some(w) = app.get_webview_window(label) {
@@ -226,6 +221,7 @@ fn forget(app: &AppHandle, label: &str) {
     ui.owners.lock().unwrap().remove(label);
     ui.served.lock().unwrap().remove(label);
     ui.run_in_background.lock().unwrap().remove(label);
+    widgets::gone(app, label);
     let key = ui.hotkeys.lock().unwrap().remove(label);
     if let Some(k) = key {
         let _ = app.global_shortcut().unregister(k);
@@ -269,6 +265,7 @@ pub fn close_requested(app: &AppHandle, window: &tauri::Window) -> bool {
         return false;
     }
     let _ = window.hide();
+    widgets::hidden(app, label);
     crate::to_engine(app, &json!({ "t": "hidden", "label": label }));
     true
 }
@@ -299,8 +296,7 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
             return Ok(());
         }
         apply(app, &w, &opts).map_err(|e| e.to_string())?;
-        let _ = w.set_focus();
-        return Ok(());
+        return widgets::reveal(app, label).map_err(|e| e.to_string());
     }
     if restoring && crate::closed_meanwhile(app, label) {
         return Ok(());
@@ -346,8 +342,10 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
         ui.run_in_background.lock().unwrap().insert(label.to_string());
     }
     let visible = opts.get("visible").and_then(Value::as_bool).unwrap_or(true);
-    let place_before = msg.get("place").filter(|_| restoring);
-    if restoring {
+    // The person keeps this one in the widgets panel, on top or on the taskbar.
+    let framed = widgets::opening(app, label, msg, &opts, size);
+    let place_before = msg.get("place").filter(|_| restoring && !framed);
+    if restoring && !framed {
         // Not in the way of what the person is doing now.
         b = b.focused(false).visible(visible);
     }
@@ -370,6 +368,10 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
             return Err(e.to_string());
         }
     };
+    if framed {
+        let quiet = restoring || msg.pointer("/widget/quiet").and_then(Value::as_bool).unwrap_or(false);
+        return widgets::opened(app, label, quiet).map_err(|e| e.to_string());
+    }
     if let Some(p) = place_before {
         let was = |key: &str| visible && p.get(key).and_then(Value::as_bool).unwrap_or(false);
         // Not through the builder, as for a hidden one: opening without focus undoes it.
@@ -432,6 +434,9 @@ fn pair(v: &Value, key: &str) -> Option<(f64, f64)> {
 
 /// Changes an open window's options.
 fn apply(app: &AppHandle, w: &WebviewWindow, o: &Value) -> tauri::Result<()> {
+    if widgets::changing(app, w.label(), o)? {
+        return Ok(());
+    }
     if let Some(t) = o.get("title").and_then(Value::as_str) {
         w.set_title(t)?;
     }
@@ -466,7 +471,7 @@ fn apply(app: &AppHandle, w: &WebviewWindow, o: &Value) -> tauri::Result<()> {
 
 /// Puts a window at "center", a corner of the screen's free area, the cursor, or { x, y }.
 /// `size` is the size just asked for: a window not shown yet may not know its own.
-fn place(app: &AppHandle, w: &WebviewWindow, at: &Value, size: Option<(f64, f64)>) {
+pub fn place(app: &AppHandle, w: &WebviewWindow, at: &Value, size: Option<(f64, f64)>) {
     if let (Some(x), Some(y)) = (at.get("x").and_then(Value::as_f64), at.get("y").and_then(Value::as_f64)) {
         let _ = w.set_position(LogicalPosition::new(x, y));
         return;
@@ -503,7 +508,7 @@ fn png(b64: &str) -> Result<Image<'static>, String> {
     Image::from_bytes(&bytes).map(|i| i.to_owned()).map_err(|e| format!("Can't read the icon: {e}"))
 }
 
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
+pub fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let val = |c: u8| -> Option<u32> {
         Some(match c {
             b'A'..=b'Z' => c - b'A',
@@ -650,7 +655,11 @@ pub fn script_msg(app: AppHandle, window: WebviewWindow, msg: Value) {
     if !app.state::<ScriptUi>().owners.lock().unwrap().contains_key(&label) {
         return;
     }
-    match s(&msg, "kind") {
+    let kind = s(&msg, "kind");
+    if matches!(kind, "minimize" | "drag") && widgets::asked(&app, &label, kind) {
+        return;
+    }
+    match kind {
         "close" => {
             let _ = window.close();
         }

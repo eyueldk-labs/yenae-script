@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "widgets",
+  "description": "What the widgets panel and holders may call",
+  "windows": ["panel", "w-*"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

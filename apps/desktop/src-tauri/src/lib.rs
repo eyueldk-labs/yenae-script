@@ -3,7 +3,9 @@
 //! the engine, a Bun process started here as a sidecar.
 
 mod script_ui;
+mod taskbar;
 mod updates;
+mod widgets;
 
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -91,6 +93,10 @@ fn tray_menu(app: &AppHandle, items: &[TrayItem]) -> tauri::Result<Menu<tauri::W
         }
         menu.append(&scripts)?;
         menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    if widgets::available() {
+        // Linux tells no clicks on the icon, so this is the way to them there.
+        menu.append(&MenuItem::with_id(app, "widgets", "Widgets", true, None::<&str>)?)?;
     }
     menu.append(&MenuItem::with_id(app, "show", "Show", true, None::<&str>)?)?;
     menu.append(&MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?)?;
@@ -356,6 +362,7 @@ async fn apply_update(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn ui_ready(app: AppHandle) {
     app.state::<Updates>().mark_ui_ready();
+    widgets::ready(&app);
 }
 
 #[tauri::command]
@@ -365,6 +372,7 @@ fn dismiss_whats_new(app: AppHandle) {
 }
 
 fn show_main(app: &AppHandle) {
+    widgets::hide_panel(app);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -510,7 +518,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !widgets::wanted(app, &args, engine_info_value(app).is_some()) {
+                show_main(app);
+            }
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -529,6 +541,7 @@ pub fn run() {
         )
         .manage(Engine::default())
         .manage(script_ui::ScriptUi::default())
+        .manage(widgets::Widgets::default())
         .register_uri_scheme_protocol(script_ui::SCHEME, script_ui::serve)
         .invoke_handler(tauri::generate_handler![
             engine_info,
@@ -542,13 +555,22 @@ pub fn run() {
             dismiss_whats_new,
             set_tray_scripts,
             show_window,
-            script_ui::script_msg
+            script_ui::script_msg,
+            widgets::widgets,
+            widgets::widget_pick,
+            widgets::widget_put,
+            widgets::widget_show,
+            widgets::widget_small,
+            widgets::widget_icon,
+            widgets::widget_menu,
+            widgets::widgets_close
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
 
             // Choose the version to run before anything loads.
             app.manage(Updates::new(&handle, ui_dir.clone()));
+            widgets::load(&handle);
 
             tauri::async_runtime::spawn(start_engine_supervised(handle.clone()));
 
@@ -570,6 +592,8 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
                     "show" => show_main(app),
+                    "widgets" => widgets::open_panel(app),
+                    id if widgets::menu_chosen(app, id) => {}
                     "quit" => quit(app),
                     id => {
                         // A script: the window runs it (and comes forward only if it needs input).
@@ -581,8 +605,11 @@ pub fn run() {
                     }
                 })
                 .on_tray_icon_event(|tray, e| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
-                        show_main(tray.app_handle());
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, position, .. } = e {
+                        // The widgets, or the app when no script has one on.
+                        if !widgets::tray_clicked(tray.app_handle(), position) {
+                            show_main(tray.app_handle());
+                        }
                     }
                 })
                 .build(app)?;
@@ -594,7 +621,8 @@ pub fn run() {
             // Started at login: stay in the tray so schedules run without a window. After a
             // full update, reopen the way the app was before it.
             let hidden = updates::take_relaunch_hidden(&handle).unwrap_or_else(|| std::env::args().any(|a| a == "--hidden"));
-            if !hidden {
+            let args: Vec<String> = std::env::args().collect();
+            if !widgets::wanted(&handle, &args, false) && !hidden {
                 show_main(&handle);
             }
 
@@ -614,6 +642,21 @@ pub fn run() {
                         }
                     }
                     WindowEvent::Destroyed => script_ui::window_closed(window.app_handle(), window.label()),
+                    WindowEvent::Focused(false) => widgets::left(window.app_handle(), window.label()),
+                    _ => {}
+                }
+                return;
+            }
+            if widgets::is_frame(window.label()) {
+                match event {
+                    WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => widgets::moved(window.app_handle(), window.label()),
+                    WindowEvent::Focused(true) => widgets::entered(window.app_handle(), window.label()),
+                    WindowEvent::Focused(false) => widgets::left(window.app_handle(), window.label()),
+                    // Alt+F4: put away, not closed, or its widget would go with it.
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        widgets::put_away(window.app_handle(), window.label());
+                    }
                     _ => {}
                 }
                 return;
