@@ -30,13 +30,17 @@ export class Scheduler {
     private trigger: (s: ScheduleRow) => Promise<string | null>,
   ) {}
 
+  private stopped = false;
+
   start() {
+    this.stopped = false;
     // Missed runs aren't made up: anything overdue runs once, now.
     this.timer = setInterval(() => this.tick(), 5000);
     this.tick();
   }
 
   stop() {
+    this.stopped = true;
     clearInterval(this.timer);
   }
 
@@ -75,6 +79,8 @@ export class Scheduler {
           continue;
         }
         const runId = await this.trigger(s).catch(() => null);
+        // An update came in between: the slot is still due, for the next engine.
+        if (this.stopped && !runId) return;
         this.store.saveSchedule({ ...s, nextRun: next, lastRunId: runId ?? s.lastRunId });
       }
     } finally {

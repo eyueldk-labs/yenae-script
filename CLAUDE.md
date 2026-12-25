@@ -8,4 +8,5 @@ The owner's standing preferences for any agent working here.
 - **Check UI changes with Playwright screenshots** before calling them done.
 - **Self-contained app.** Never rely on anything installed on the user's machine (Bun ships with the app).
 - **Windows is the main platform**, Linux second; macOS is not built yet.
+- **Avoid installer updates.** A change under `apps/desktop/src-tauri` or to the Bun version makes every installed app close for the installer. Do it only when the change needs it, and then bring the routine library updates along (see docs/release.md).
 - Commit and push to `main`.

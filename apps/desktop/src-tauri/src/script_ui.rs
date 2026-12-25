@@ -20,7 +20,7 @@ use tauri::{
     image::Image,
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, LogicalSize, Manager, PhysicalPosition, UriSchemeContext, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalPosition, LogicalSize, Manager, PhysicalPosition, UriSchemeContext, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
@@ -127,6 +127,8 @@ fn handle(app: &AppHandle, msg: &Value) -> Result<(), String> {
             }
             Ok(())
         }
+        // After an update: still here, as a small update leaves it.
+        "tray.open" | "hotkey.open" if restoring(msg) && ui.owners.lock().unwrap().contains_key(label) => Ok(()),
         "tray.open" => open_tray(app, msg),
         "tray.set" => {
             let Some(tray) = app.tray_by_id(label) else { return Ok(()) };
@@ -180,6 +182,42 @@ fn handle(app: &AppHandle, msg: &Value) -> Result<(), String> {
         }
         op => Err(format!("unknown request {op}")),
     }
+}
+
+/// The engine is bringing back what an update may have closed.
+fn restoring(msg: &Value) -> bool {
+    msg.get("restore").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Where a script's window is, so a full update can put it back.
+#[derive(serde::Serialize)]
+pub struct Place {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    minimized: bool,
+    maximized: bool,
+}
+
+/// Every script window's place, by label.
+pub fn places(app: &AppHandle) -> HashMap<String, Place> {
+    let place = |w: &WebviewWindow| -> tauri::Result<Place> {
+        let scale = w.scale_factor()?;
+        let at: LogicalPosition<f64> = w.outer_position()?.to_logical(scale);
+        let size: LogicalSize<f64> = w.inner_size()?.to_logical(scale);
+        Ok(Place { x: at.x, y: at.y, width: size.width, height: size.height, minimized: w.is_minimized()?, maximized: w.is_maximized()? })
+    };
+    script_windows(app).filter_map(|(label, w)| Some((label, place(&w).ok()?))).collect()
+}
+
+/// Whether the person can see a script's window.
+pub fn any_visible(app: &AppHandle) -> bool {
+    script_windows(app).any(|(_, w)| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false))
+}
+
+fn script_windows(app: &AppHandle) -> impl Iterator<Item = (String, WebviewWindow)> {
+    app.webview_windows().into_iter().filter(|(label, _)| label.starts_with("s-"))
 }
 
 /// Removes an item's bookkeeping (and a hotkey's registration).
@@ -250,8 +288,16 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
     let label = s(msg, "label");
     let opts = msg.get("options").cloned().unwrap_or(Value::Null);
     let init = msg.get("init").cloned().unwrap_or(Value::Null);
+    let restoring = restoring(msg);
     // The same window again: show it with the new options.
     if let Some(w) = app.get_webview_window(label) {
+        if restoring {
+            // It stayed open through the update; only the files it shares are the new version's.
+            if let Some(served) = ui.served.lock().unwrap().get_mut(label) {
+                served.runtime = msg.get("runtime").and_then(Value::as_str).map(PathBuf::from);
+            }
+            return Ok(());
+        }
         apply(app, &w, &opts).map_err(|e| e.to_string())?;
         let _ = w.set_focus();
         return Ok(());
@@ -296,6 +342,19 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
     if opts.get("runInBackground").and_then(Value::as_bool).unwrap_or(false) {
         ui.run_in_background.lock().unwrap().insert(label.to_string());
     }
+    let visible = opts.get("visible").and_then(Value::as_bool).unwrap_or(true);
+    let place_before = msg.get("place").filter(|_| restoring);
+    if restoring {
+        // Not in the way of what the person is doing now.
+        b = b.focused(false).visible(visible);
+    }
+    if let Some(p) = place_before {
+        let n = |key: &str| p.get(key).and_then(Value::as_f64).unwrap_or(0.0);
+        // Windows keeps minimized windows far off the screen: those are centered instead.
+        let minimized = p.get("minimized").and_then(Value::as_bool).unwrap_or(false);
+        b = if minimized { b.center() } else { b.position(n("x"), n("y")).inner_size(n("width"), n("height")) };
+        b = b.maximized(p.get("maximized").and_then(Value::as_bool).unwrap_or(false));
+    }
     let w = match b.build() {
         Ok(w) => w,
         Err(e) => {
@@ -303,8 +362,14 @@ fn open_window(app: &AppHandle, msg: &Value) -> Result<(), String> {
             return Err(e.to_string());
         }
     };
+    if let Some(p) = place_before {
+        if visible && p.get("minimized").and_then(Value::as_bool).unwrap_or(false) {
+            let _ = w.minimize();
+        }
+        return Ok(());
+    }
     place(app, &w, opts.get("at").unwrap_or(&json!("center")), Some(size));
-    if opts.get("visible").and_then(Value::as_bool).unwrap_or(true) {
+    if visible && !restoring {
         let _ = w.show();
         let _ = w.set_focus();
     }
@@ -354,7 +419,7 @@ fn apply(app: &AppHandle, w: &WebviewWindow, o: &Value) -> tauri::Result<()> {
 /// `size` is the size just asked for: a window not shown yet may not know its own.
 fn place(app: &AppHandle, w: &WebviewWindow, at: &Value, size: Option<(f64, f64)>) {
     if let (Some(x), Some(y)) = (at.get("x").and_then(Value::as_f64), at.get("y").and_then(Value::as_f64)) {
-        let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+        let _ = w.set_position(LogicalPosition::new(x, y));
         return;
     }
     let at = at.as_str().unwrap_or("center");
@@ -488,7 +553,8 @@ fn bridge_js(init: &Value) -> String {
   const listeners = new Map();
   const fire = (name, data) => (listeners.get(name) || []).slice().forEach((f) => {{ try {{ f(data); }} catch (e) {{ console.error(e); }} }});
   const calls = new Map();
-  let next = 1;
+  // Not from 1: after an update, answers to the window's earlier self can still come.
+  let next = Date.now();
   const bridge = {{
     state: init.state,
     api: new Proxy({{}}, {{

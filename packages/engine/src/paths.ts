@@ -4,10 +4,12 @@ import { join, resolve, relative, sep, isAbsolute } from "node:path";
 /** The Bun that runs the engine also runs scripts. In the app it is the bundled sidecar. */
 export const BUN = process.execPath;
 
-/** runner.js sits next to the bundled engine; in development we run the .ts source. */
-export const RUNNER = existsSync(join(import.meta.dir, "runner.js"))
-  ? join(import.meta.dir, "runner.js")
-  : join(import.meta.dir, "runner.ts");
+/** Whether this is the engine built into the app (runner.js and host.js sit next to it), not the .ts source. */
+export const BUNDLED = existsSync(join(import.meta.dir, "runner.js"));
+
+const entry = (name: string) => join(import.meta.dir, `${name}.${BUNDLED ? "js" : "ts"}`);
+export const RUNNER = entry("runner");
+export const HOST = entry("host");
 
 /** The SDK source copied into each workspace at .yenae/sdk. */
 export const SDK_SOURCE = existsSync(join(import.meta.dir, "sdk", "index.ts"))

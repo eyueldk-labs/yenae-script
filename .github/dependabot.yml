@@ -24,14 +24,9 @@ updates:
   directory: /apps/desktop/src-tauri
   schedule:
     interval: weekly
-  cooldown:
-    default-days: 7
-  open-pull-requests-limit: 5
-  groups:
-    minor-and-patch:
-      update-types:
-      - minor
-      - patch
+  # Security updates only: any change here makes the release need the installer. Routine ones
+  # go along with a change that needs it anyway (docs/release.md).
+  open-pull-requests-limit: 0
 - package-ecosystem: github-actions
   directory: /
   schedule:

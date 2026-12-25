@@ -1,12 +1,12 @@
 import type { Subprocess } from "bun";
-import { RUN_SCRIPT } from "./paths";
 import type { RunEvent, RunSource, RunSummary, Store } from "./db";
 import type { ScriptInfo, Project } from "./scan";
-import type { ToEngine } from "./protocol";
+import type { RunMessage, ToRunner } from "./protocol";
+import { Hosts } from "./hosts";
 import type { AskRequest } from "@yenae/script";
 import { ensureInstalled } from "./install";
 import { flushText, userMessage, type Agent, type ParseState } from "./agents";
-import type { Ui } from "./ui";
+import type { Ui, UiNotes } from "./ui";
 
 /** A window of a running script; `hidden` when it was closed but keeps running in the background. */
 export interface RunWindow {
@@ -38,24 +38,95 @@ export const SECRET = "••••••";
 /** Builds the command that continues an agent's session (if any) with what the person said. */
 export type AgentNext = (session: string | undefined, messages: string[]) => { argv: string[]; stdin: string | undefined };
 
-type AgentRun = LiveRun & { proc?: Subprocess; textSize: number; stopping?: boolean; say?: (text: string) => void };
+/** What a script's windows and tray icons need to know of it, even if its files change while it runs. */
+export interface RunScript {
+  pkgDir: string;
+  name: string;
+  icon?: string;
+}
+
+type Run = LiveRun & {
+  textSize: number;
+  stopping?: boolean;
+  /** A coding agent's process, and how to tell it something. */
+  proc?: Subprocess;
+  say?: (text: string) => void;
+  /** Set once the script's process was asked for. */
+  about?: RunScript;
+};
+
+/** What the next engine needs to carry on with runs: the engine's notes (see host.ts). */
+interface Notes {
+  runs: { run: LiveRun; about: RunScript; stopping?: boolean }[];
+  ui: UiNotes;
+}
 
 export class Runs {
-  live = new Map<string, AgentRun>();
+  live = new Map<string, Run>();
   private listeners = new Set<RunListener>();
   private finished = new Map<string, (r: RunSummary) => void>();
 
   /** Windows, tray icons and hotkeys of running scripts (set by the engine). */
   ui?: Ui;
 
-  constructor(private store: Store) {}
+  private hosts: Hosts;
+
+  constructor(
+    private store: Store,
+    dataDir: string,
+  ) {
+    this.hosts = new Hosts(dataDir, { adopt: (notes) => this.adoptRuns(notes as Notes), message: (msg) => this.fromScript(msg) });
+  }
 
   /** Sends a message to a running script's process. */
-  toScript(runId: string, msg: import("./protocol").ToRunner) {
-    const proc = this.live.get(runId)?.proc;
+  toScript(runId: string, msg: ToRunner) {
+    this.hosts.send(runId, msg);
+  }
+
+  /** Takes over the scripts that kept running through an update. */
+  async adopt() {
+    await this.hosts.adopt();
+  }
+
+  private adoptRuns(notes: Notes) {
+    for (const { run, about, stopping } of notes.runs) {
+      const textSize = run.events.reduce((n, e) => n + (e.t === "out" || e.t === "err" ? e.text.length : 0), 0);
+      this.live.set(run.id, { ...run, about, stopping, textSize });
+      this.store.resumeRun(run);
+    }
+    this.ui?.adopt(notes.ui);
+    return notes.runs.map((r) => r.run.id);
+  }
+
+  /** Why the runs can't be left to the next engine right now. */
+  get stuckHere(): string | null {
+    for (const r of this.live.values()) {
+      // An agent talks to this engine, so a restart would cut it off halfway through a change.
+      if (r.source === "agent") return "a script is being written";
+      if (!r.about) return "a script is starting";
+    }
+    return null;
+  }
+
+  /** Leaves the running scripts for the next engine to adopt. Throws, changing nothing, if that fails. */
+  async handOver() {
     try {
-      proc?.send(msg);
-    } catch {}
+      await this.hosts.pause();
+      await this.ui?.idle();
+      await this.hosts.hold((ids): Notes => ({
+        runs: [...this.live.values()].flatMap((r) => (r.about && ids.has(r.id) ? [{ run: { ...this.summary(r), events: r.events }, about: r.about, stopping: r.stopping }] : [])),
+        ui: this.ui?.notes(ids) ?? { items: [], unanswered: [] },
+      }));
+    } catch (e) {
+      this.hosts.resume();
+      throw e;
+    }
+  }
+
+  /** Ends the scripts and the processes that hold them. */
+  quit() {
+    this.stopAll();
+    this.hosts.quit();
   }
 
   on(fn: RunListener) {
@@ -73,6 +144,7 @@ export class Runs {
     delete rest.textSize;
     delete rest.stopping;
     delete rest.say;
+    delete rest.about;
     return rest as RunSummary & { pendingAsk: LiveRun["pendingAsk"] };
   }
 
@@ -99,7 +171,7 @@ export class Runs {
     extra: Record<string, unknown> = {},
     next?: AgentNext,
   ): LiveRun {
-    const run: AgentRun = {
+    const run: Run = {
       id,
       script: scriptId,
       params: { task, agent: agent.short, ...extra },
@@ -255,7 +327,7 @@ export class Runs {
     const id = crypto.randomUUID();
     // Secret values (passwords, keys) go to the script but are never kept in its history.
     const kept = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, (script.params as any)?.[k]?.secret && v !== "" && v != null ? SECRET : v]));
-    const run: LiveRun & { textSize: number } = {
+    const run: Run = {
       id,
       script: script.id,
       params: kept,
@@ -286,11 +358,11 @@ export class Runs {
 
   /** A line from the app in a live run's output (what it opened, closed…). */
   note(runId: string, text: string) {
-    const run = this.live.get(runId) as (LiveRun & { textSize: number }) | undefined;
+    const run = this.live.get(runId);
     if (run) this.push(run, { t: "sys", text, at: Date.now() });
   }
 
-  private push(run: LiveRun & { textSize: number }, event: RunEvent) {
+  private push(run: Run, event: RunEvent) {
     if ((event.t === "out" || event.t === "err") && event.text) {
       if (run.textSize > MAX_TEXT) return;
       run.textSize += event.text.length;
@@ -308,71 +380,48 @@ export class Runs {
     this.emit({ type: "event", runId: run.id, event });
   }
 
-  private async launch(run: LiveRun & { textSize: number; proc?: Subprocess; stopping?: boolean }, script: ScriptInfo, project: Project, params: Record<string, unknown>) {
+  private async launch(run: Run, script: ScriptInfo, project: Project, params: Record<string, unknown>) {
     await ensureInstalled(project.dir, (text) => this.push(run, { t: "sys", text, at: Date.now() }));
     if (run.stopping) return this.finish(run, null, null);
-
-    let doneTimer: Timer | undefined;
-    const proc = Bun.spawn([...RUN_SCRIPT, "run", script.path], {
-      cwd: project.dir,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      serialization: "json",
-      windowsHide: true,
-      env: {
-        ...process.env,
-        YENAE_PARAMS: JSON.stringify(params),
-        YENAE_EXPORT: script.export,
-        YENAE_RUN_ID: run.id,
-        FORCE_COLOR: "0",
-        NO_COLOR: "1",
-      },
-      ipc: (msg: ToEngine) => {
-        const at = Date.now();
-        switch (msg.t) {
-          case "show":
-            this.push(run, { t: "show", item: msg.item, at });
-            break;
-          case "ask":
-            run.pendingAsk = { id: msg.id, request: msg.request };
-            run.status = "waiting";
-            this.push(run, { t: "ask", id: msg.id, request: msg.request, at });
-            this.emit({ type: "run", run: this.summary(run) });
-            break;
-          case "error":
-            run.error = msg.message;
-            break;
-          case "ui":
-            if (!this.ui) {
-              proc.send({ t: "uiDone", id: msg.id, error: "Windows, tray icons, hotkeys and the clipboard need the Yenae Script app." });
-              break;
-            }
-            this.ui.command(run.id, msg.cmd).then(
-              (value) => this.toScript(run.id, { t: "uiDone", id: msg.id, value: value ?? null }),
-              (e) => this.toScript(run.id, { t: "uiDone", id: msg.id, error: e?.message ?? String(e) }),
-            );
-            break;
-          case "done":
-            // run() finished. Give stray timers a moment, then end the process.
-            doneTimer = setTimeout(() => proc.kill(), 3000);
-            break;
-        }
-      },
-    } as any);
-    run.proc = proc;
-
-    const pump = async (stream: ReadableStream<Uint8Array>, t: "out" | "err") => {
-      const decoder = new TextDecoder();
-      for await (const chunk of stream) this.push(run, { t, text: decoder.decode(chunk, { stream: true }), at: Date.now() });
-    };
-    await Promise.all([pump(proc.stdout as unknown as ReadableStream, "out"), pump(proc.stderr as unknown as ReadableStream, "err")]);
-    const code = await proc.exited;
-    clearTimeout(doneTimer);
-    this.finish(run, doneTimer ? 0 : code, null);
+    await this.hosts.spawn(run.id, script.path, project.dir, {
+      YENAE_PARAMS: JSON.stringify(params),
+      YENAE_EXPORT: script.export,
+      YENAE_RUN_ID: run.id,
+      FORCE_COLOR: "0",
+      NO_COLOR: "1",
+    });
+    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon };
+    if (run.stopping) this.hosts.kill(run.id);
   }
 
-  private finish(run: LiveRun & { stopping?: boolean }, code: number | null, error: string | null) {
+  /** What a script's process printed, asked for or did. */
+  private fromScript(m: RunMessage) {
+    const run = this.live.get(m.run);
+    if (!run) return;
+    const at = Date.now();
+    if (m.t === "out") return this.push(run, { t: m.stream, text: m.text, at });
+    if (m.t === "exit") return this.finish(run, m.code, null);
+    const msg = m.msg;
+    switch (msg.t) {
+      case "show":
+        this.push(run, { t: "show", item: msg.item, at });
+        break;
+      case "ask":
+        run.pendingAsk = { id: msg.id, request: msg.request };
+        run.status = "waiting";
+        this.push(run, { t: "ask", id: msg.id, request: msg.request, at });
+        this.emit({ type: "run", run: this.summary(run) });
+        break;
+      case "error":
+        run.error = msg.message;
+        break;
+      case "ui":
+        this.ui?.fromScript(run.id, msg.id, msg.cmd);
+        break;
+    }
+  }
+
+  private finish(run: Run, code: number | null, error: string | null) {
     if (!this.live.has(run.id)) return;
     this.ui?.cleanup(run.id);
     run.exitCode = code;
@@ -387,7 +436,7 @@ export class Runs {
     const label = run.status === "ok" ? "Done" : run.status === "stopped" ? "Stopped" : "Failed";
     // A stopped run's exit code is just the kill signal, so only failures show it.
     const exit = run.status === "failed" && code !== null && code !== 0 ? ` (exit ${code})` : "";
-    this.push(run as any, { t: "sys", text: `${label} in ${fmtMs(ms)}${exit}`, at: run.endedAt });
+    this.push(run, { t: "sys", text: `${label} in ${fmtMs(ms)}${exit}`, at: run.endedAt });
     this.store.finishRun(run, run.events);
     this.store.pruneRuns(run.script);
     this.live.delete(run.id);
@@ -422,8 +471,7 @@ export class Runs {
     if (toAgent) {
       this.agentAnswers.delete(runId);
       toAgent(value);
-    } else if (run.proc) run.proc.send({ t: "answer", id: askId, value });
-    else throw new Error("That question is no longer open.");
+    } else this.hosts.send(runId, { t: "answer", id: askId, value });
     run.pendingAsk = null;
     run.status = "running";
     this.push(run, { t: "answer", id: askId, value, at: Date.now() });
@@ -435,6 +483,7 @@ export class Runs {
     if (!run) return;
     run.stopping = true;
     if (run.proc) killTree(run.proc);
+    else this.hosts.kill(runId);
   }
 
   stopAll() {
@@ -442,7 +491,7 @@ export class Runs {
   }
 }
 
-/** Stop a script and anything it started. */
+/** Stops an agent and anything it started. */
 function killTree(proc: Subprocess) {
   if (process.platform === "win32") {
     // Kills child processes too; proc.kill() alone would leave them running.

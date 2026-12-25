@@ -9,7 +9,7 @@ The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.y
 
 ## Make a release
 
-- **By itself (the usual way):** once every check on a new main commit is green (`ci`, and `shell` when it ran), the release workflow starts on that exact commit. The version is the last release plus one patch (0.7.1 → 0.7.2) and the notes are the commit titles since then, leaving out housekeeping (`chore:`, `ci:`, `docs:` and the like). A red check, a commit that main has already moved past, a commit already released, or changes only to CI or docs (`.github/`, `docs/`, `site/`, `*.md`) are skipped. Docs-only changes don't run the checks, so they don't release.
+- **By itself (the usual way):** once every check on a new main commit is green (`ci`, and `shell` and `update` when they ran), the release workflow starts on that exact commit. The version is the last release plus one patch (0.7.1 → 0.7.2) and the notes are the commit titles since then, leaving out housekeeping (`chore:`, `ci:`, `docs:` and the like). A red check, a commit that main has already moved past, a commit already released, or changes only to CI or docs (`.github/`, `docs/`, `site/`, `*.md`) are skipped. Docs-only changes don't run the checks, so they don't release.
 - **From GitHub, for a bigger version or hand-written notes:** Actions → release → Run workflow. Type the new version (e.g. `0.8.0`) and what's new in plain words, lines separated by `|` (e.g. `Faster start | Clearer error messages`). Left empty, the version is the last plus one patch and the notes are the commit titles.
 - **With a tag:** `git tag v0.2.0` then `git push origin v0.2.0` (notes from commit titles).
 
@@ -30,9 +30,21 @@ Installed apps check a few seconds after they start and every six hours. There a
 - **Small** (most releases): `bundle.json` lists the release's bundle under `bundle-<shell id>`. The shell ID (`scripts/shell-id.ts`) is a fingerprint of everything a bundle can't replace: the Rust shell, its config, icons, installer files and the bundled Bun. An app whose shell matches downloads the bundle, checks its signature, unpacks it into its data folder, restarts the engine from it and reloads the window from it. No installer runs.
 - **Full**: when the shell changed, the app downloads the signed installer (`latest.json`) and runs it quietly; the app reopens as it was (in the tray or with its window).
 
-Either way, updates download in the background and apply only when no script is running and no schedule is due in the next five minutes: by themselves while the window is hidden, or when "Restart to update" is pressed. If a new version's engine or window doesn't start, the app goes back to the version before and never tries that one again. After an update the app shows "Updated to X · What's new" once.
+Either way, updates download in the background and **running scripts carry on through them**. Scripts run in a process of their own (`packages/engine/src/host.ts`), on a copy of Bun in the app's data folder, so neither the engine's restart nor the installer touches them. The engine leaves its notes on the running scripts there and the next engine picks them up, with everything printed or asked in between. In a small update scripts' windows, tray icons and hotkeys stay; in a full one they close with the app and come back where they were, without taking the focus. What someone had typed in such a window and not sent to the script is lost.
 
-To test updates locally, a debug build (`bun x tauri build --debug --no-bundle`) accepts `YENAE_BUNDLE_FEED=http://127.0.0.1:8787/bundle.json` and `YENAE_CHECK_SECS=10`.
+An update applies by itself when the person won't notice: while the main window is hidden and, for a full one, no script window is showing or (on Windows) nobody has touched the keyboard or mouse for five minutes. Or they press "Restart to update". It waits only while an agent is writing a script, a script is just starting, or an AI app is waiting for an answer.
+
+If a new version's engine or window doesn't start, the app goes back to the version before, scripts included, and never tries that one again. If the app doesn't come back within ten minutes, the scripts end.
+
+### Keep full updates rare
+
+A full update closes the app for a moment, so a change to the shell should be worth it. The `ci` check warns on a pull request that makes the next release a full one. Dependabot opens only security updates for the shell; when a change needs the installer anyway, run `cargo update` in `apps/desktop/src-tauri` and bring the routine ones along.
+
+### Testing updates
+
+`bun scripts/update-test.ts` builds the app, updates it while a script with a window runs, and checks that the script goes on. The `update` workflow runs it on Windows and Linux after a merge, and a release waits for it.
+
+To try one by hand, a debug build (`bun x tauri build --debug --no-bundle`) accepts `YENAE_BUNDLE_FEED=http://127.0.0.1:8787/bundle.json`, `YENAE_FULL_FEED=http://127.0.0.1:8787/latest.json` and `YENAE_CHECK_SECS=10`.
 
 ## Download links
 

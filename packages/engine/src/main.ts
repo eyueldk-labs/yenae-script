@@ -41,18 +41,6 @@ try {
     process.exit(4);
   }
 }
-engine.start();
-console.log(`YENAE_READY ${JSON.stringify({ port: server.port, token: engine.settings.token, workspace: engine.settings.workspace })}`);
-
-async function isOurEngine(port: number, token: string) {
-  try {
-    const r = await fetch(`http://127.0.0.1:${port}/api/busy`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1500) });
-    return r.ok;
-  } catch {
-    return false;
-  }
-}
-
 if (process.argv.includes("--ui-stdio")) {
   engine.ui.attach((msg) => process.stdout.write(`YENAE_UI ${JSON.stringify(msg)}\n`));
   let buf = "";
@@ -71,6 +59,19 @@ if (process.argv.includes("--ui-stdio")) {
     }
   });
   process.stdin.resume();
+}
+
+await engine.adopt();
+engine.start();
+console.log(`YENAE_READY ${JSON.stringify({ port: server.port, token: engine.settings.token, workspace: engine.settings.workspace })}`);
+
+async function isOurEngine(port: number, token: string) {
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/busy`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(1500) });
+    return r.ok;
+  } catch {
+    return false;
+  }
 }
 
 const shutdown = () => {

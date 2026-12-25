@@ -46,6 +46,9 @@ struct Engine {
     log: Mutex<std::collections::VecDeque<String>>,
     /// Set when the engine couldn't be started after retrying.
     failed: Mutex<Option<String>>,
+    /// During an update: what happens in scripts' windows, for the next engine. Their scripts
+    /// keep running, so the windows stay too.
+    held: Mutex<Option<Vec<String>>>,
 }
 
 /// The tray's right-click menu: Scripts, grouped by package as on the home screen (one
@@ -167,7 +170,8 @@ pub(crate) async fn start_engine_supervised(app: AppHandle) {
         }
         let code = *engine.exit_code.lock().unwrap();
         log_line(&app, &format!("engine didn't start (attempt {attempt}, exit {code:?})"));
-        stop_engine(&app);
+        // Not stop_engine: scripts it took over after an update go on to the next one.
+        kill_engine(&app);
         // A leftover engine (from before an update or a crash) can hold the database or the
         // port: stop it whatever the error was.
         kill_stale_engines(&app);
@@ -208,13 +212,19 @@ fn processes() -> Option<sysinfo::System> {
     Some(sys)
 }
 
-/// Ends a process and everything it started (scripts the engine was running).
+/// Whether this process holds running scripts (host.ts). It outlives its engine during an
+/// update, and ends by itself, scripts included, when its engine goes any other way.
+fn holds_scripts(p: &sysinfo::Process) -> bool {
+    p.cmd().iter().any(|a| a.to_string_lossy().ends_with("host.js"))
+}
+
+/// Ends a process and everything it started, except running scripts.
 fn kill_tree(sys: &sysinfo::System, root: sysinfo::Pid) {
     let mut all = vec![root];
     let mut i = 0;
     while i < all.len() {
         let parent = all[i];
-        all.extend(sys.processes().iter().filter(|(_, p)| p.parent() == Some(parent)).map(|(pid, _)| *pid));
+        all.extend(sys.processes().iter().filter(|(_, p)| p.parent() == Some(parent) && !holds_scripts(p)).map(|(pid, _)| *pid));
         i += 1;
     }
     for pid in all.iter().rev() {
@@ -254,8 +264,34 @@ fn chrono_now() -> u64 {
 
 /// A JSON line to the engine (its stdin): what happened in a script's window, tray icon or hotkey.
 pub(crate) fn to_engine(app: &AppHandle, msg: &serde_json::Value) {
+    // The engine handing over still needs the answers it asked for.
+    if msg["t"] != "reply" {
+        if let Some(held) = app.state::<Engine>().held.lock().unwrap().as_mut() {
+            held.push(msg.to_string());
+            return;
+        }
+    }
+    write_engine(app, &msg.to_string());
+}
+
+fn write_engine(app: &AppHandle, line: &str) {
     if let Some(r) = app.state::<Engine>().running.lock().unwrap().as_mut() {
-        let _ = r.child.write(format!("{msg}\n").as_bytes());
+        let _ = r.child.write(format!("{line}\n").as_bytes());
+    }
+}
+
+/// An update is starting: keep what happens in scripts' windows for the next engine.
+pub(crate) fn hold_script_events(app: &AppHandle) {
+    app.state::<Engine>().held.lock().unwrap().get_or_insert_default();
+}
+
+/// The engine is up (or stays): pass on what was kept.
+pub(crate) fn release_script_events(app: &AppHandle) {
+    // Held while writing, so nothing newer gets ahead.
+    let engine = app.state::<Engine>();
+    let mut held = engine.held.lock().unwrap();
+    for line in held.take().unwrap_or_default() {
+        write_engine(app, &line);
     }
 }
 
@@ -389,6 +425,7 @@ fn try_start_engine(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     } else if let Some(json) = line.trim().strip_prefix("YENAE_READY ") {
                         if let Ok(v) = serde_json::from_str(json) {
                             *handle.state::<Engine>().info.lock().unwrap() = Some(v);
+                            release_script_events(&handle);
                         }
                     }
                 }
@@ -403,7 +440,10 @@ fn try_start_engine(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                     log_line(&handle, &format!("engine exited ({:?})", p.code));
                     exited.store(true, Ordering::SeqCst);
                     // Its scripts ended with it: close their windows, tray icons and hotkeys.
-                    script_ui::close_all(&handle);
+                    // In an update they go on, and the next engine takes them over.
+                    if handle.state::<Engine>().held.lock().unwrap().is_none() {
+                        script_ui::close_all(&handle);
+                    }
                 }
                 _ => {}
             }
@@ -414,7 +454,7 @@ fn try_start_engine(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Stops the engine and waits for it to go: closing its stdin makes it stop running
-/// scripts and exit; if it hasn't after a few seconds, it is ended.
+/// scripts (unless it handed them over) and exit; if it hasn't after a few seconds, it is ended.
 pub(crate) fn stop_engine(app: &AppHandle) {
     let engine = app.state::<Engine>();
     *engine.info.lock().unwrap() = None;
@@ -429,6 +469,19 @@ pub(crate) fn stop_engine(app: &AppHandle) {
             kill_tree(&sys, sysinfo::Pid::from_u32(pid));
         }
         std::thread::sleep(Duration::from_millis(300));
+    }
+}
+
+/// Ends the engine at once. Scripts it had just taken over in an update keep running, for the
+/// next engine; any others end (see host.ts).
+pub(crate) fn kill_engine(app: &AppHandle) {
+    let engine = app.state::<Engine>();
+    *engine.info.lock().unwrap() = None;
+    let Some(Running { child, exited, .. }) = engine.running.lock().unwrap().take() else { return };
+    let _ = child.kill();
+    let start = Instant::now();
+    while !exited.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(3) {
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 
