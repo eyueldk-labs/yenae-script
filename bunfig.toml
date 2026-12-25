@@ -1,0 +1,4 @@
+[install]
+# A new library version waits a week, so a bad one is noticed before it gets here (in seconds).
+# An urgent security fix may skip this: add its name to minimumReleaseAgeExcludes for that update.
+minimumReleaseAge = 604800

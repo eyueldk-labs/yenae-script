@@ -1,4 +1,4 @@
-# Fast checks for pull requests and main: lint, types, tests and the interface's build. Installers are built
+# Fast checks for pull requests and main: known holes in libraries, lint, types, tests and the interface's build. Installers are built
 # by hand (build.yml) or on release, so this stays quick.
 name: ci
 
@@ -51,6 +51,7 @@ jobs:
             files=$(git diff --name-only FETCH_HEAD HEAD -- apps/desktop/src-tauri scripts/bun-version.ts scripts/shell-id.ts | tr '\n' ' ')
             echo "::warning title=This release will need the installer::Installed apps will close for a moment to install it, because these changed: $files"
           fi
+      - run: bun audit --audit-level=high
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run test
