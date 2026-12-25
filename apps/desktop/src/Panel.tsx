@@ -282,7 +282,7 @@ export function Panel({
                         )}
                         {run.status === "failed" && agent && !inputError(run) && (
                           <>
-                            <button className="tint" onClick={() => fixFailure(run)}><Sparkles size={14} aria-hidden /> Ask {agent.short} to fix it</button>
+                            <button className="tint" onClick={() => fixFailure(run)}><Sparkles size={14} aria-hidden /> Fix it</button>
                             <span className="muted small">Opens a window where it works on the fix.</span>
                           </>
                         )}
@@ -466,7 +466,7 @@ export function Panel({
                       className="primary"
                       onClick={() => onEdit(`Update this script to the current script API, as described in "Updating old scripts" in AGENTS.md. Keep what it does the same.`)}
                     >
-                      <Sparkles size={14} aria-hidden /> Ask {agent.short} to update it
+                      <Sparkles size={14} aria-hidden /> Update it
                     </button>
                   </div>
                 ) : (
@@ -484,7 +484,7 @@ export function Panel({
                 {agent && (
                   <div className="row wrap after-run">
                     <button className="tint" onClick={() => onEdit(`This script doesn't load:\n${script.error}\n\nFind the cause and fix it.`)}>
-                      <Sparkles size={14} aria-hidden /> Ask {agent.short} to fix it
+                      <Sparkles size={14} aria-hidden /> Fix it
                     </button>
                     <span className="muted small">Opens a window where it works on the fix.</span>
                   </div>
@@ -705,8 +705,8 @@ export function Panel({
           <AskInput
             value={change}
             onChange={setChange}
-            label={`Ask ${agent.short} to change this script`}
-            placeholder={liveAgent ? `Tell ${agent.short} more while it works…` : `Ask ${agent.short} to change it…`}
+            label={liveAgent ? "Add to the change in progress" : "Ask for a change to this script"}
+            placeholder={liveAgent ? "Add to this change…" : "Ask for a change…"}
           />
           <AgentPicker api={api} harnesses={state.harnesses} up />
           {liveAgent && !change.trim() ? (

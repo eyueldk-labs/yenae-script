@@ -154,6 +154,11 @@ export class Runs {
     return false;
   }
 
+  /** The agent writing or changing a script right now, if any. */
+  agentOn(script: string) {
+    for (const r of this.live.values()) if (r.script === script && r.source === "agent" && !r.stopping) return r;
+  }
+
   /**
    * A coding agent writing or changing a script, shown like a run of it: its steps and
    * messages stream as the run's output, Stop ends it, and it lands in the script's history.
@@ -206,15 +211,21 @@ export class Runs {
         }
         inbox.push(text);
         // Others are stopped now and continued with the message, if their session can be. Once
-        // it has said it's done (or before it has a session), the message waits for it to end.
-        if (!st.result && session && agent.resumes && run.proc && !interrupted) {
+        // it has said it's done (or before it has a session, or while it waits on an answer from
+        // the person), the message waits for it to end.
+        if (!st.result && !run.pendingAsk && session && agent.resumes && run.proc && !interrupted) {
           interrupted = true;
           this.push(run, { t: "sys", text: `Stopping ${agent.short} to pass on your message…`, at: Date.now() });
           killTree(run.proc);
         }
       };
 
+    // One stopped just now can take a moment to end; until then it may still be writing files.
+    const ending = [...this.live.values()].filter((r) => r !== run && r.script === scriptId && r.source === "agent" && r.stopping);
+
     (async () => {
+      if (ending.length) await Promise.all(ending.map((r) => this.whenDone(r.id)));
+      if (run.stopping) return this.finish(run, null, null);
       let cmd = { argv, stdin };
       for (;;) {
         st = {};
@@ -272,15 +283,14 @@ export class Runs {
         // The agent's own session, so a chat can continue it next time.
         if (session) run.params = { ...run.params, session };
         const ok = code === 0 && (st.result?.ok ?? true);
-        if (!run.stopping && next && inbox.length && (ok || interrupted)) {
+        const why = ok || interrupted || run.stopping ? null : (st.result && !st.result.ok && st.result.text) || errTail.trim().split("\n").slice(-3).join("\n") || `${agent.short} stopped with an error.`;
+        if (why) this.push(run, { t: "err", text: why + "\n", at: Date.now() });
+        // Messages still waiting get their turn, even if what came before them failed.
+        if (!run.stopping && next && inbox.length) {
           cmd = next(agent.resumes ? session : undefined, inbox.splice(0));
           continue;
         }
-        if (!ok && !run.stopping) {
-          const why = (st.result && !st.result.ok && st.result.text) || errTail.trim().split("\n").slice(-3).join("\n") || `${agent.short} stopped with an error.`;
-          run.error = why;
-          this.push(run, { t: "err", text: why + "\n", at: Date.now() });
-        }
+        if (why) run.error = why;
         this.finish(run, ok ? 0 : code || 1, null);
         return;
       }
@@ -293,11 +303,17 @@ export class Runs {
    * to the agent. If the agent is waiting on a question, it's the answer.
    */
   say(runId: string, text: string) {
+    const run = this.live.get(runId);
+    if (text.trim() && run?.pendingAsk && this.agentAnswers.has(runId)) return this.answer(runId, run.pendingAsk.id, text.trim());
+    this.tell(runId, text);
+  }
+
+  /** Like say(), but never taken as the answer to a question the agent is waiting on. */
+  tell(runId: string, text: string) {
     const msg = text.trim();
     if (!msg) throw new Error("Say what you'd like it to know.");
     const run = this.live.get(runId);
     if (!run || run.source !== "agent") throw new Error("It has already finished. Send it as a new message.");
-    if (run.pendingAsk && this.agentAnswers.has(runId)) return this.answer(runId, run.pendingAsk.id, msg);
     if (!run.say) throw new Error("This one can't take messages while it works.");
     this.push(run, { t: "you", text: msg, at: Date.now() });
     run.say(msg);

@@ -383,6 +383,10 @@ cat > /dev/null`,
   try {
     const { run } = engine.chat({ harness: "claude" }, "Make a colour picker");
     await until(() => said(run).includes("Working on it."));
+    // A chat message while it waits on a question is the answer, not a new reply.
+    const answer = engine.runs.askFromAgent(run, { kind: "text", message: "Which shape?" } as any);
+    expect(engine.chat({ harness: "claude" }, "Round", run)).toEqual({ run, conversation: run });
+    expect(await answer).toBe("Round");
     engine.runs.say(run, "Make it blue");
     expect((await engine.runs.whenDone(run)).status).toBe("ok");
     const second = JSON.parse(await Bun.file(join(fake.bin, "second.log")).text());
@@ -427,6 +431,85 @@ esac`,
     expect(said(run).at(-1)).toBe("Carried on with your note.");
     expect(engine.store.getRun(run)!.params.session).toBe("th-1");
     expect(engine.store.getRun(run)!.error).toBeNull();
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a fix asked for during a change goes to the agent making it, and both get done", async () => {
+  const fake = fakeAgent(
+    "claude",
+    `read -r first
+echo '{"type":"system","subtype":"init","session_id":"s-fix"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Changing it."}]}}'
+read -r second
+echo "$second" >> ${"${0%/*}"}/second.log
+echo '{"type":"result","subtype":"success","is_error":false,"result":"Changed and fixed.","session_id":"s-fix"}'
+cat > /dev/null`,
+  );
+  try {
+    const run = engine.editWith("p#ask", { harness: "claude" }, "Make it faster");
+    await until(() => said(run).includes("Changing it."));
+    // The agent is waiting on a question: the fix must not be taken as its answer.
+    const answer = engine.runs.askFromAgent(run, { kind: "text", message: "Which folder?" } as any);
+    expect(engine.editWith("p#ask", { harness: "codex" }, "This run failed. Fix it.")).toBe(run);
+    expect(engine.runs.get(run)!.status).toBe("waiting");
+    engine.runs.answer(run, (engine.runs.get(run)!.pendingAsk as any).id, "Downloads");
+    expect(await answer).toBe("Downloads");
+    expect((await engine.runs.whenDone(run)).status).toBe("ok");
+    expect(JSON.parse(await Bun.file(join(fake.bin, "second.log")).text()).message.content).toBe("This run failed. Fix it.");
+    expect((engine.store.getRun(run)!.events as any[]).filter((e) => e.t === "you").map((e) => e.text)).toEqual(["This run failed. Fix it."]);
+    expect(said(run).at(-1)).toBe("Changed and fixed.");
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a fix asked for during a change that then fails still gets its turn", async () => {
+  const fake = fakeAgent(
+    "codex",
+    `if [ -f ${"${0%/*}"}/failed ]; then
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"Fixed."}}'
+  echo '{"type":"turn.completed"}'
+else
+  touch ${"${0%/*}"}/failed
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"Starting."}}'
+  sleep 1
+  echo '{"type":"turn.failed","error":{"message":"Lost the connection."}}'
+fi`,
+  );
+  try {
+    const run = engine.editWith("p#ask", { harness: "codex" }, "Make it faster");
+    await until(() => said(run).includes("Starting."));
+    expect(engine.editWith("p#ask", { harness: "codex" }, "Fix the crash")).toBe(run);
+    expect((await engine.runs.whenDone(run)).status).toBe("ok");
+    expect(said(run).at(-1)).toBe("Fixed.");
+    expect((engine.store.getRun(run)!.events as any[]).filter((e) => e.t === "err").map((e) => e.text)).toEqual(["Lost the connection.\n"]);
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a change asked for right after Stop starts once the stopped agent has ended", async () => {
+  const fake = fakeAgent(
+    "codex",
+    `trap '' TERM
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Starting."}}'
+i=0; while [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done
+echo '{"type":"turn.completed"}'`,
+  );
+  try {
+    const first = engine.editWith("p#ask", { harness: "codex" }, "Make it faster");
+    await until(() => said(first).includes("Starting."));
+    engine.runs.stop(first);
+    const second = engine.editWith("p#ask", { harness: "codex" }, "Make it slower");
+    expect(second).not.toBe(first);
+    await Bun.sleep(400);
+    expect(engine.runs.live.has(first)).toBe(true); // still ending, so the second hasn't been started
+    expect((await Bun.file(fake.log).text()).trim().split("\n")).toHaveLength(1);
+    await engine.runs.whenDone(first);
+    expect(engine.store.getRun(first)!.status).toBe("stopped");
+    expect((await engine.runs.whenDone(second)).status).toBe("ok");
   } finally {
     fake.restore();
   }

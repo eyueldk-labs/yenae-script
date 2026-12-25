@@ -139,7 +139,7 @@ export function NewScriptDialog({
             onChange={(e) => setWhat(e.target.value)}
           />
           {agent ? (
-            <div className="hint">{agent.short} writes it for you, right here. It takes a minute or two, and you can watch it work.</div>
+            <div className="hint">AI writes it for you, right here. It takes a minute or two, and you can watch it work.</div>
           ) : (
             state.harnesses.length === 0 && (
               <div className="hint">This makes an empty script. Install an AI coding agent such as Claude Code, Codex or Grok Build to have one written for you.</div>
