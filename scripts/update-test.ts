@@ -132,7 +132,7 @@ const viewSince = (at: number) => beatsSince(at).findLast((b) => b.from !== "scr
 // ---- the app ----
 async function api(path: string, body?: unknown) {
   const { port, token } = JSON.parse(readFileSync(join(data, "settings.json"), "utf8"));
-  const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+  const r = await fetch(`http://127.0.0.1:${port}${path}`, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(5000) });
   const answer: any = await r.json();
   if (!r.ok) throw new Error(answer.error);
   return answer;
