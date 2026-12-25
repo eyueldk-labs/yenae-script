@@ -261,7 +261,7 @@ jobs:
   # checked there, published as it is, and checked again where apps get it.
   publish:
     needs: [prepare, test, build]
-    timeout-minutes: 5
+    timeout-minutes: 12 # room for the live check's own limit and for going back after it
     runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
     permissions:
       contents: write
@@ -315,9 +315,10 @@ jobs:
           echo "previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
           gh release edit "v$V" --draft=false --latest
       - name: Check what is live
+        timeout-minutes: 5
         run: bun scripts/live-check.ts "$V"
       - name: Go back to the release before
-        if: failure() && steps.publish.outcome == 'success' && steps.publish.outputs.previous != ''
+        if: (failure() || cancelled()) && steps.publish.outcome == 'success' && steps.publish.outputs.previous != ''
         env:
           PREVIOUS: ${{ steps.publish.outputs.previous }}
         run: |

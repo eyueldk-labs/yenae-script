@@ -20,6 +20,18 @@ if (!version) throw new Error("usage: bun scripts/live-check.ts <version> [folde
 const releases = "https://github.com/eyueldk-labs/yenae-script/releases";
 const root = join(import.meta.dir, "..");
 
+/** Tries again for a minute: GitHub can take a moment to serve a new release. A draft's files are already here. */
+async function patiently<T>(what: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await what();
+    } catch (error) {
+      if (folder || tries === 12) throw error;
+      await Bun.sleep(5000);
+    }
+  }
+}
+
 /** One of the release's files: from the draft's folder, by the end of its name, or from its address. */
 async function get(name: string, url: string): Promise<Uint8Array> {
   if (folder) {
@@ -38,15 +50,13 @@ interface Feed {
   platforms: Record<string, { url: string; signature: string }>;
 }
 
-/** An update feed, once it is this version's: GitHub can take a moment to point at a new release. */
-async function feed(name: string): Promise<Feed> {
-  for (let tries = 1; ; tries++) {
-    const got = await get(name, `${releases}/latest/download/${name}`).then((b) => JSON.parse(new TextDecoder().decode(b)) as Feed);
-    if (got.version === version) return got;
-    if (folder || tries === 12) throw new Error(`${name} is for ${got.version}, not ${version}`);
-    await Bun.sleep(5000);
-  }
-}
+/** An update feed, once it is this version's. */
+const feed = (name: string) =>
+  patiently(async () => {
+    const got = JSON.parse(new TextDecoder().decode(await get(name, `${releases}/latest/download/${name}`))) as Feed;
+    if (got.version !== version) throw new Error(`${name} is for ${got.version}, not ${version}`);
+    return got;
+  });
 
 /** Checks a file's signature against the key built into installed apps (minisign, as Tauri's updater does). */
 const conf = JSON.parse(readFileSync(join(root, "apps/desktop/src-tauri/tauri.conf.json"), "utf8"));
@@ -59,7 +69,7 @@ function signed(data: Uint8Array, signature: string) {
 }
 
 async function download(what: string, name: string, { url, signature }: { url: string; signature: string }) {
-  const data = await get(name, url);
+  const data = await patiently(() => get(name, url));
   if (!signed(data, signature)) throw new Error(`${what}: installed apps would refuse its signature`);
   console.log(`✓ ${what} is signed (${(data.length / 1024 / 1024).toFixed(1)} MB)`);
   return data;
