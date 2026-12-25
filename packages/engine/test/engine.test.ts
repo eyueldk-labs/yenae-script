@@ -490,6 +490,31 @@ fi`,
   }
 }, 30_000);
 
+test.skipIf(process.platform === "win32")("a change asked for right after Stop starts once the stopped agent has ended", async () => {
+  const fake = fakeAgent(
+    "codex",
+    `trap '' TERM
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Starting."}}'
+i=0; while [ $i -lt 10 ]; do sleep 0.1; i=$((i+1)); done
+echo '{"type":"turn.completed"}'`,
+  );
+  try {
+    const first = engine.editWith("p#ask", { harness: "codex" }, "Make it faster");
+    await until(() => said(first).includes("Starting."));
+    engine.runs.stop(first);
+    const second = engine.editWith("p#ask", { harness: "codex" }, "Make it slower");
+    expect(second).not.toBe(first);
+    await Bun.sleep(400);
+    expect(engine.runs.live.has(first)).toBe(true); // still ending, so the second hasn't been started
+    expect((await Bun.file(fake.log).text()).trim().split("\n")).toHaveLength(1);
+    await engine.runs.whenDone(first);
+    expect(engine.store.getRun(first)!.status).toBe("stopped");
+    expect((await engine.runs.whenDone(second)).status).toBe("ok");
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
 test("a message while it waits on a question is the answer", async () => {
   const { AGENTS } = await import("../src/agents");
   const claude = AGENTS.find((a) => a.id === "claude")!;

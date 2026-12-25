@@ -684,7 +684,7 @@ Keep each script's behaviour the same. A page becomes a window with a view file;
   /**
    * Has a coding agent write or change a script, in the background: no terminal window.
    * It shows as a run of the script (live steps, Stop, history). Returns the run id. While a
-   * change is under way, another goes to the agent making it, so two never edit the same files.
+   * change is under way, another goes to the agent making it, so two never work on the same script.
    */
   editWith(scriptId: string, pick: AgentPick, instructions: string, isNew = false) {
     const script = this.script(scriptId);

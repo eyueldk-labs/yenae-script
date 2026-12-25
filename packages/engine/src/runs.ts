@@ -220,7 +220,12 @@ export class Runs {
         }
       };
 
+    // One stopped just now can take a moment to end; until then it may still be writing files.
+    const ending = [...this.live.values()].filter((r) => r !== run && r.script === scriptId && r.source === "agent" && r.stopping);
+
     (async () => {
+      if (ending.length) await Promise.all(ending.map((r) => this.whenDone(r.id)));
+      if (run.stopping) return this.finish(run, null, null);
       let cmd = { argv, stdin };
       for (;;) {
         st = {};
