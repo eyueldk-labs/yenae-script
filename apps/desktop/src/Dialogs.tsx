@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Check, Plus, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
-import { isTauri, type Api, type State } from "./api";
+import { isRemote, isTauri, type Api, type State } from "./api";
 import { PathField } from "./PathField";
 import { applyUpdate, checkUpdates, noteLines, useUpdateStatus } from "./updates";
 import { AiConnect } from "./AiConnect";
+import { RemoteAccess } from "./Remote";
 
 import { sendOnEnter } from "./AskInput";
 import { AgentFields, rememberPick, savedPick } from "./AgentPicker";
@@ -258,10 +259,36 @@ export function SettingsDialog({ api, state, onClose, onSaved }: { api: Api; sta
   const [err, setErr] = useState<string | null>(null);
   const [autostart, setAutostart] = useState<boolean | null>(null);
 
-  useEffect(() => {
+  const readAutostart = () => {
     if (!isTauri()) return;
     import("@tauri-apps/plugin-autostart").then((a) => a.isEnabled().then(setAutostart)).catch(() => {});
-  }, []);
+  };
+  useEffect(readAutostart, []);
+
+  if (isRemote()) {
+    return (
+      <Dialog title="Settings" onClose={onClose}>
+        <div className="form">
+          <p className="muted" style={{ margin: 0 }}>
+            You're using Yenae Script on your computer from this device. Its settings are on the computer.
+          </p>
+          <div className="row wrap end dialog-actions">
+            <button type="button" className="ghost" onClick={() => api.leave().then(() => location.reload()).catch((e) => setErr(e.message))}>
+              Remove this device
+            </button>
+            <button type="button" className="primary" onClick={onClose}>
+              <Check size={15} aria-hidden /> Done
+            </button>
+          </div>
+          {err && (
+            <div className="msg bad" role="alert">
+              {err}
+            </div>
+          )}
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog title="Settings" onClose={onClose}>
@@ -291,6 +318,8 @@ export function SettingsDialog({ api, state, onClose, onSaved }: { api: Api; sta
         )}
 
         <VersionRow />
+
+        <RemoteAccess api={api} onAutostart={readAutostart} />
 
         <AiConnect api={api} mcpUrl={state.mcpUrl} />
 

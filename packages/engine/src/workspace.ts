@@ -155,6 +155,11 @@ export default function Timer() {
   \`frame: false\` (no title bar; mark a drag area with \`data-drag\` or \`<DragArea>\`), \`transparent\`, \`onTop\`,
   \`resizable\`, \`skipTaskbar\`, \`visible: false\` (open hidden),
   \`runInBackground: true\` (closing only hides it and the script runs on in the background; the person reopens it from the app), \`theme: false\` (no app styles), \`state\`, \`api\`, \`onClose\`.
+- **Widgets**: the person can move any script's window into the widgets panel (a click on the app's
+  tray icon), keep it on top of other windows, or give it a taskbar button; the app remembers where.
+  Nothing to do for it, but a view looks best there when it fills its window at any size
+  (\`className="h-full"\`). Kept on top it can shrink to its title, so put what matters there as it
+  changes: \`win.set({ title: "24:59", state })\`.
 - The handle: \`win.set({...})\`, \`win.focus()\`, \`win.emit(name, data)\`, \`win.on(name, fn)\`, \`win.close()\`, \`win.closed\`.
 - In the view, \`useScript()\` gives \`state\`, \`api\` (each call returns a promise of the script's result),
   \`emit(name, data)\`, \`on(name, fn)\` and \`window\` (\`close()\`, \`minimize()\`, \`startDrag()\`).

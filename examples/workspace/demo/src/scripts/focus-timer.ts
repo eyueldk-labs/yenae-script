@@ -12,6 +12,8 @@ export default defineScript({
   async run({ params: { minutes } }) {
     let left = minutes * 60;
     let paused = false;
+    // The window's title too: kept on top and made small, a widget shows just that.
+    const clock = () => `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     const win = await window({
       view: Timer,
       size: [260, 120],
@@ -29,7 +31,7 @@ export default defineScript({
     const tick = setInterval(() => {
       if (paused) return;
       left = Math.max(0, left - 1);
-      win.set({ state: { left, paused } });
+      win.set({ title: clock(), state: { left, paused } });
       if (left === 0) {
         notify({ title: "Focus timer", body: "Time's up." });
         win.close();

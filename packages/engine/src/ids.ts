@@ -16,3 +16,14 @@ export function runId(input: unknown): string {
     throw new Error(`Not a run id: "${id}". They look like run_01h455vb4pex5vsknk084sn02q.`);
   }
 }
+
+/** A device added for remote access: `device_01h455vb4pex5vsknk084sn02q`. */
+export const newDeviceId = () => typeid("device").toString();
+
+export function deviceId(input: unknown): string {
+  try {
+    return TypeID.fromString(String(input ?? ""), "device").toString();
+  } catch {
+    throw new Error(`Not a device id: "${input}".`);
+  }
+}

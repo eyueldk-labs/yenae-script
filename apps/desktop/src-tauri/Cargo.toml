@@ -33,7 +33,12 @@ tokio = { version = "1", features = ["time"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_EnhancedStorage", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }
 windows-sys = { version = "0.61", features = ["Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+# The versions Tauri uses, for what it doesn't offer: a widget inside its frame, and its taskbar button.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
 
 [profile.release]
 codegen-units = 1
