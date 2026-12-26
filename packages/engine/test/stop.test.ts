@@ -27,7 +27,13 @@ beforeAll(async () => {
   writePackage(ws, "s", [
     script("plain", `console.log("up", process.pid); ${forever}`),
     script("helper", helper(`{ stdio: ["ignore", "inherit", "inherit"] }`)),
-    script("opened", helper(`{ stdio: ["ignore", "inherit", "inherit"], detached: true }`)),
+    // As when a program is opened through a launcher that is gone again right after.
+    script(
+      "opened",
+      `spawn(process.execPath, ["-e", ${JSON.stringify(
+        `const p = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], { stdio: ["ignore", "inherit", "inherit"], detached: true }); p.unref(); console.log("up", p.pid);`,
+      )}], { stdio: ["ignore", "inherit", "inherit"] }); ${forever}`,
+    ),
   ]);
   await engine.rescan();
 }, 60_000);
@@ -53,6 +59,7 @@ async function stopped(name: string) {
   const { id } = engine.run(`s#${name}`, {}, "manual");
   const pid = () => Number(/up (\d+)/.exec(JSON.stringify(engine.runs.get(id)!.events))?.[1]);
   while (!pid()) await Bun.sleep(10);
+  if (name === "opened") await Bun.sleep(300); // Its launcher ends first.
   const began = performance.now();
   engine.runs.stop(id);
   const run = await engine.runs.whenDone(id);
