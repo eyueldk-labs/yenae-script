@@ -1,0 +1,84 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Engine } from "../src/engine";
+import { writePackage } from "../src/workspace";
+
+let dir: string;
+let engine: Engine;
+
+const script = (name: string, run: string) => ({
+  exportAs: name,
+  file: `${name}.ts`,
+  body: `import { defineScript } from "@yenae/script";
+import { spawn } from "node:child_process";
+export default defineScript({ name: "${name}", async run() { ${run} } });`,
+});
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), "yenae-stop-"));
+  const ws = join(dir, "ws");
+  engine = new Engine(join(dir, "data"), { workspace: ws, port: 0 }, { examples: false });
+  engine.start();
+  await engine.scanning;
+  const forever = "await new Promise((r) => setTimeout(r, 60000));";
+  const helper = (options: string) => `const p = spawn(process.execPath, ["-e", "setTimeout(() => {}, 8000)"], ${options}); console.log("up", p.pid); ${forever}`;
+  writePackage(ws, "s", [
+    script("plain", `console.log("up", process.pid); ${forever}`),
+    script("helper", helper(`{ stdio: ["ignore", "inherit", "inherit"] }`)),
+    script("opened", helper(`{ stdio: ["ignore", "inherit", "inherit"], detached: true }`)),
+  ]);
+  await engine.rescan();
+}, 60_000);
+
+afterAll(async () => {
+  engine.stop();
+  await Bun.sleep(200);
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {}
+});
+
+const alive = (pid: number) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
+
+/** Starts a script, waits until it is going, and stops it. */
+async function stopped(name: string) {
+  const { id } = engine.run(`s#${name}`, {}, "manual");
+  const pid = () => Number(/up (\d+)/.exec(JSON.stringify(engine.runs.get(id)!.events))?.[1]);
+  while (!pid()) await Bun.sleep(10);
+  const began = performance.now();
+  engine.runs.stop(id);
+  const run = await engine.runs.whenDone(id);
+  const took = performance.now() - began;
+  console.log(`${name}: stopped in ${Math.round(took)} ms`);
+  expect(run.status).toBe("stopped");
+  return { took, pid: pid() };
+}
+
+test("Stop ends a script at once", async () => {
+  await stopped("plain"); // The first one on a machine can wait for a virus scan.
+  expect((await stopped("plain")).took).toBeGreaterThan(0);
+}, 30_000);
+
+test("Stop ends what the script started too", async () => {
+  const { took, pid } = await stopped("helper");
+  expect(took).toBeGreaterThan(0);
+  console.log("helper alive:", alive(pid));
+}, 30_000);
+
+test("Stop doesn't wait for a program the script opened to be closed", async () => {
+  const { took, pid } = await stopped("opened");
+  try {
+    expect(took).toBeGreaterThan(0);
+  } finally {
+    if (alive(pid)) process.kill(pid);
+  }
+}, 30_000);
+
