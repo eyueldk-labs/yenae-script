@@ -83,6 +83,8 @@ bun run app:build         # installer for this OS
 
 Hotkey: `Ctrl+Shift+Space` (`Cmd+Shift+Space` on macOS) shows or hides the window. Closing the window keeps the app in the tray so schedules keep running.
 
+**Widgets:** a script's window can stay a normal window, or be a widget. Click the tray icon while a script window is open and the widgets panel opens by the clock, with a tab for each; one click switches between them. **Keep on top** takes a widget out of the panel and holds it over your other windows, where you can drag it or make it a small bar. The "…" menu gives it a taskbar button of its own (Windows) or puts it back in a normal window. The app remembers where each one goes. Linux on Wayland keeps normal windows, because apps can't place windows there (`src-tauri/src/widgets.rs`).
+
 ## Install, update, uninstall
 
 **[Download for Windows](https://github.com/eyueldk-labs/yenae-script/releases/latest/download/Yenae-Script-Setup.exe)** (or the [download page](https://eyueldk-labs.github.io/yenae-script/); Linux: [AppImage](https://github.com/eyueldk-labs/yenae-script/releases/latest/download/Yenae-Script.AppImage), [.deb](https://github.com/eyueldk-labs/yenae-script/releases/latest/download/yenae-script.deb)). The setup asks you to press Install, then offers to open the app. Updates download by themselves and apply on their own while the window is closed; most are a small bundle that installs in seconds. Running scripts carry on through them. Uninstall from Windows Settings → Apps. See [docs/release.md](docs/release.md) for making releases.

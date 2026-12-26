@@ -70,7 +70,10 @@ export class Engine {
     this.runs = new Runs(this.store, dataDir);
     this.ui = new Ui({
       send: (run, msg) => this.runs.toScript(run, msg),
-      script: (run) => this.runs.live.get(run)?.about,
+      script: (run) => {
+        const r = this.runs.live.get(run);
+        return r?.about && { ...r.about, id: r.script, quiet: ["schedule", "startup", "always"].includes(r.source) };
+      },
       runtime: () => runtimeDir(this.dataDir),
       note: (run, text) => this.runs.note(run, text),
       windowsChanged: (run, windows) => this.runs.setWindows(run, windows),

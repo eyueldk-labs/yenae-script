@@ -246,6 +246,10 @@ impl Updates {
         self.st.lock().unwrap().active.as_ref().map(|v| self.root.join(v).join("engine"))
     }
 
+    pub fn is_ui_ready(&self) -> bool {
+        self.ui_ready.load(Ordering::SeqCst)
+    }
+
     pub fn mark_ui_ready(&self) {
         self.ui_ready.store(true, Ordering::SeqCst);
     }
@@ -508,7 +512,7 @@ fn idle_for() -> Option<Duration> {
 /// showing it waits until the person is away.
 fn unnoticed(app: &AppHandle, full: bool) -> bool {
     let away = || idle_for().is_some_and(|d| d >= AWAY);
-    window_hidden(app) && (!full || !crate::script_ui::any_visible(app) || away())
+    window_hidden(app) && !crate::widgets::panel_open(app) && (!full || !crate::script_ui::any_visible(app) || away())
 }
 
 /// The person pressed "Restart to update": now, or as soon as it's a good moment.
@@ -613,6 +617,7 @@ async fn switch_to(app: &AppHandle, version: Option<&str>) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.eval("location.reload()");
     }
+    crate::widgets::reload(app);
 }
 
 /// Waits for the engine to say it is listening and the interface to say it has drawn.
