@@ -71,6 +71,8 @@ export interface RunSummary {
   pendingAsk?: { id: number; request: AskRequest } | null;
   /** A running script's windows (hidden: closed by the person, still there to bring back). */
   windows?: ScriptWindow[];
+  /** The script's own code changed since it started: restart() picks that up. */
+  outdated?: boolean;
 }
 
 /** One of a running script's windows. */
@@ -262,6 +264,8 @@ export class Api {
   runs = (script: string) => this.req<RunSummary[]>(`/api/runs?script=${encodeURIComponent(script)}&limit=50`);
   getRun = (id: string) => this.req<RunDetail>(`/api/run/get?id=${encodeURIComponent(id)}`);
   stop = (run: string) => this.req("/api/run/stop", { run });
+  /** Starts a running script again with its new code; its windows stay open. */
+  restart = (run: string) => this.req("/api/run/restart", { run });
   /** Brings a running script's window forward (shows it if it was hidden). */
   showWindow = (label: string) => this.req("/api/window/show", { label });
   /** What to show for a script's window on another device. */

@@ -149,13 +149,13 @@ test("without an id each run has its own window", async () => {
   expect(open.size).toBe(2);
 }, 60_000);
 
-test("a window whose content changed since is opened anew", async () => {
+test("a window whose content changed since shows the new content where it is", async () => {
   const first = await start("i#one");
   writeFileSync(html(), "<p>hi, and more</p>");
   await start("i#one");
   expect(await ended(first)).toBe("ok");
-  expect(ops("window.open")).toHaveLength(2);
-  expect([...open.keys()]).toEqual([ops("window.open")[1].label]);
+  expect(ops("window.open")).toHaveLength(1);
+  expect(ops("window.send").filter((m) => m.msg.name === "yenae:update")).toHaveLength(1);
 }, 60_000);
 
 test("a scheduled run updates it quietly; one without an id is skipped while it runs", async () => {

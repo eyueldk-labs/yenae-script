@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, RotateCw, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
 import { isRemote, isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, ScriptWindow, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -176,6 +176,19 @@ export function Panel({
       requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(".live-bar .stop")?.focus());
     } catch (e: any) {
       setMsg({ text: e.message, tone: "bad" });
+    }
+  };
+
+  const [restarting, setRestarting] = useState(false);
+  const restart = async (id: string) => {
+    setRestarting(true);
+    setMsg(null);
+    try {
+      await api.restart(id);
+    } catch (e: any) {
+      setMsg({ text: e.message, tone: "bad" });
+    } finally {
+      setRestarting(false);
     }
   };
 
@@ -472,6 +485,14 @@ export function Panel({
                 </div>
                 <button className="act stop" onClick={() => api.stop(live.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
                   <Square size={11} fill="currentColor" aria-hidden /> Stop
+                </button>
+              </div>
+            ) : null}
+            {live?.outdated && !script.error && !liveAgent ? (
+              <div className="live-bar">
+                <span className="grow small">This script changed. Restart it to use the new version.</span>
+                <button className="act" disabled={restarting} onClick={() => restart(live.id)}>
+                  <RotateCw size={13} aria-hidden /> Restart
                 </button>
               </div>
             ) : null}

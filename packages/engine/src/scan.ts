@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, relative } from "node:path";
+import { createHash } from "node:crypto";
+import { basename, dirname, extname, join, relative } from "node:path";
 import { OLD_API, type ScriptMeta } from "@yenae/script";
 import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
@@ -130,6 +131,41 @@ export function findLegacy(workspace: string): string[] {
 function titleFrom(s: string) {
   const t = s.replace(/[-_.#]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").trim();
   return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+}
+
+/**
+ * A fingerprint of a script's own code: its file and what that imports from its package. Its
+ * windows' views aren't part of it, as they run in the window and change there (see ui.ts).
+ */
+export function codeOf(file: string): string {
+  const files = new Map<string, string>();
+  const add = (path: string) => {
+    if (files.has(path)) return;
+    let text: string;
+    try {
+      text = readFileSync(path, "utf8");
+    } catch {
+      return;
+    }
+    const ext = extname(path).toLowerCase();
+    if (/^\.[jt]sx$/.test(ext) && !/\bdefineScript\s*\(/.test(text)) return;
+    files.set(path, text);
+    if (!/^\.[cm]?[jt]sx?$/.test(ext)) return;
+    let imports: { path: string }[] = [];
+    try {
+      imports = new Bun.Transpiler({ loader: ext.endsWith("x") ? "tsx" : "ts" }).scanImports(text);
+    } catch {} // Half-written: its text already differs.
+    for (const i of imports) {
+      if (!i.path.startsWith(".")) continue;
+      try {
+        add(Bun.resolveSync(i.path, dirname(path)));
+      } catch {}
+    }
+  };
+  add(file);
+  const h = createHash("sha1");
+  for (const [path, text] of [...files].sort(([a], [b]) => (a < b ? -1 : 1))) h.update(`${path}\0${text}\0`);
+  return h.digest("hex");
 }
 
 /** What a package's entry exports: each defineScript, with its form and the file it's in. */

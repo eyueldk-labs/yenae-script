@@ -4,7 +4,7 @@ import { uptime } from "node:os";
 import { Store, type ScheduleRow } from "./db";
 import { removeOldBuns } from "./hosts";
 import { Remote } from "./remote";
-import { Runs } from "./runs";
+import { Runs, type LiveRun } from "./runs";
 import { Scheduler } from "./scheduler";
 import { findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
 import { Ui, type WindowPlace } from "./ui";
@@ -246,18 +246,58 @@ export class Engine {
       // Ended quickly: wait longer each time (5 s up to 5 min), so a script that can't stay up
       // doesn't loop. One that ran a while starts again at once.
       const ranLong = (r.endedAt ?? Date.now()) - r.startedAt > 60_000;
-      const n = ranLong ? 0 : (this.quickExits.get(script) ?? 0) + 1;
+      const n = ranLong || own ? 0 : (this.quickExits.get(script) ?? 0) + 1;
       this.quickExits.set(script, n);
       setTimeout(() => this.keepOn(script), n === 0 ? 1000 : Math.min(300_000, 5000 * 2 ** (n - 1)));
     });
   }
 
-  /** After its files changed, an always-on script starts again with the new code. */
+  /** After its code changed, an always-on script starts again with it. Its windows update by themselves. */
   private restartAlwaysOn(script: string) {
-    if (!this.readAlwaysOn()[script]) return;
+    const params = this.readAlwaysOn()[script];
+    if (!params) return;
     const live = [...this.runs.live.values()].find((r) => r.script === script && r.source !== "agent");
-    if (live) this.stopOwn(live.id);
-    else this.keepOn(script);
+    if (!live) return this.keepOn(script);
+    // Started by an older version of the app, which didn't note its code.
+    if (!live.about?.code) return this.stopOwn(live.id);
+    this.runs.checkCode();
+    if (live.outdated) this.restart(live.id).catch(() => {});
+  }
+
+  private restarting = new Map<string, Promise<LiveRun>>();
+
+  /**
+   * Starts a running script again with its new code and the same values. Its windows stay open,
+   * and the new run takes over the ones it opens too.
+   */
+  restart(runId: string, away = false): Promise<LiveRun> {
+    const under = this.restarting.get(runId);
+    if (under) return under;
+    const next = (async () => {
+      await this.scanning?.catch(() => {});
+      const run = this.runs.live.get(runId);
+      if (!run?.about?.params) throw new Error("This run can't be restarted. Stop it and run it again.");
+      const { script, source, about } = run;
+      // Missing when its package can't be read at all.
+      const now = this.scripts.find((s) => s.id === script);
+      if (!now || now.error) throw new Error(`Can't restart it, because its new code has a mistake${now ? `: ${now.error}` : ""}. It keeps running as it was.`);
+      const always = source === "always";
+      if (this.watched.has(runId)) this.ownStops.add(runId);
+      const give = this.ui.hold(runId);
+      const ended = this.runs.whenDone(runId);
+      this.runs.stop(runId);
+      await ended;
+      try {
+        const started = this.run(script, about.params!, always ? "always" : "manual", away);
+        give(started.id);
+        return started;
+      } catch (e) {
+        give(runId);
+        throw e;
+      }
+    })().finally(() => this.restarting.delete(runId));
+    this.restarting.set(runId, next);
+    return next;
   }
 
   // ---- presets: named sets of values a person saved for a script ----
@@ -434,6 +474,8 @@ export class Engine {
   }
 
   rescan(): Promise<void> {
+    void this.ui.refresh();
+    this.runs.checkCode();
     const next = (async () => {
       await this.scanning?.catch(() => {});
       const { projects, scripts } = await scanWorkspace(this.settings.workspace, this.store);

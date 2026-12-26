@@ -130,8 +130,8 @@ test("a window's page is sandboxed and only served under a ticket, which ends wi
   expect(policy).not.toContain("allow-top-navigation");
   const html = await page.text();
   expect(html).toStartWith("<!doctype html><script>");
-  // The state can't end the script it is written in.
-  expect(html.split("</script>")).toHaveLength(2);
+  // The state can't end the script it is written in: only the bridge's and the live update's end.
+  expect(html.split("</script>")).toHaveLength(3);
 
   for (const path of ["../../../../../data/settings.json", "..%2f..%2f..%2f..%2f..%2fdata%2fsettings.json", "nothing.js", "constructor", ""]) expect([path, (await ask(`/window/${ticket}/${path}`)).status]).toEqual([path, 404]);
   expect((await ask(src.replace(ticket, "guess"))).status).toBe(404);

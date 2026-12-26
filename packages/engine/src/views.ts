@@ -111,15 +111,23 @@ export interface BuiltView {
   dir: string;
   entry: string;
   files: Record<string, string>;
-  /** Changes whenever what the window shows is built anew. */
-  version: string;
+  /** Changes with what the window shows: its code, then its styles. */
+  version: { code: string; styles: string };
 }
 
 const building = new Map<string, Promise<BuiltView>>();
 
+const hash = (parts: (string | Uint8Array)[]) => parts.reduce((h, p) => h.update(p).update("\0"), createHash("sha1")).digest("hex");
+
+/** The event that tells an open window its files were built anew (see view.tsx). */
+export const UPDATE_EVENT = "yenae:update";
+/** From a window that couldn't show its new version. */
+export const UPDATE_FAILED_EVENT = "yenae:update-failed";
+
 /**
- * Builds a view (a .tsx/.jsx file with a default-exported component) or an HTML file's
- * styles into `<package>/dist/ui/`, unless nothing changed since the last build.
+ * Builds a view (a .tsx/.jsx file with a default-exported component) or an HTML file and its
+ * styles into `<package>/dist/ui/`, unless nothing changed since the last build. Open windows
+ * show these files, so a build that fails leaves the last one as it is.
  */
 export function buildView(file: string, pkgDir: string, runtime: string, exportName = "default"): Promise<BuiltView> {
   if (!/^[A-Za-z_$][\w$]*$/.test(exportName)) throw new Error(`Not a component name: ${exportName}`);
@@ -132,50 +140,68 @@ export function buildView(file: string, pkgDir: string, runtime: string, exportN
     const slug = `${basename(file).replace(/\.[^.]+$/, "").replace(/[^\w-]/g, "_")}${exportName === "default" ? "" : `-${exportName}`}-${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
     const outdir = join(pkgDir, "dist", "ui", slug);
     const sources = sourceFiles(pkgDir, file);
-    const stamp = JSON.stringify({ runtime: readFileSync(join(runtime, "version.txt"), "utf8"), sources: sources.map((f) => [f, statSync(f).mtimeMs, statSync(f).size]) });
-    const stampFile = join(outdir, ".stamp");
-    const version = createHash("sha1").update(stamp).digest("hex");
-    const done: BuiltView = html ? { dir: dirname(file), entry: basename(file), files: { "_theme.css": join(outdir, "_theme.css") }, version } : { dir: outdir, entry: "index.html", files: {}, version };
-    if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return done;
+    const stamp = JSON.stringify({ format: 2, runtime: readFileSync(join(runtime, "version.txt"), "utf8"), sources: sources.map((f) => [f, statSync(f).mtimeMs, statSync(f).size]) });
+    const built = join(outdir, ".built");
+    const done = (version: BuiltView["version"]): BuiltView =>
+      html
+        ? { dir: dirname(file), entry: basename(file), files: { "_theme.css": join(outdir, "_theme.css"), [basename(file)]: join(outdir, "page.html") }, version }
+        : { dir: outdir, entry: "index.html", files: {}, version };
+    if (existsSync(built)) {
+      const last = JSON.parse(readFileSync(built, "utf8"));
+      if (last.stamp === stamp) return done(last.version);
+    }
 
-    rmSync(outdir, { recursive: true, force: true });
     mkdirSync(outdir, { recursive: true });
-    if (!html) await bundle(file, pkgDir, outdir, exportName);
-    writeFileSync(join(outdir, "_theme.css"), await themeCss(runtime, [...sources, join(runtime, "view.js")]));
-    if (!html) writeFileSync(join(outdir, "index.html"), indexHtml(existsSync(join(outdir, "_entry.css"))));
-    writeFileSync(stampFile, stamp);
-    return done;
+    const files: Record<string, string | Uint8Array> = html ? { "page.html": readFileSync(file, "utf8") + RELOAD } : { "_entry.css": "", ...(await bundle(file, pkgDir, outdir, exportName)), "index.html": INDEX_HTML };
+    const styles = [await themeCss(runtime, [...sources, join(runtime, "view.js")])];
+    const code = html ? sources.filter((f) => /\.(html?|css|m?js)$/i.test(f)).map((f) => readFileSync(f)) : Object.entries(files).flatMap(([name, body]) => (name === "_entry.css" ? [] : [name, body]));
+    if (!html) styles.push(String(files["_entry.css"]));
+    files["_theme.css"] = styles[0]!;
+    rmSync(built, { force: true });
+    for (const [name, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(outdir, name)), { recursive: true });
+      writeFileSync(join(outdir, name), body);
+    }
+    const version = { code: hash(code), styles: hash(styles) };
+    writeFileSync(built, JSON.stringify({ stamp, version }));
+    return done(version);
   })().finally(() => building.delete(key));
   building.set(key, p);
   return p;
 }
 
 /** Bundles the view with its package's own imports; shared modules stay imports of the runtime. */
-async function bundle(file: string, pkgDir: string, outdir: string, exportName: string) {
+async function bundle(file: string, pkgDir: string, outdir: string, exportName: string): Promise<Record<string, string | Uint8Array>> {
   const entry = join(outdir, "_entry.tsx");
   writeFileSync(entry, `import { ${exportName === "default" ? "default" : exportName} as View } from ${JSON.stringify(resolve(file))};\nimport { mount } from "@yenae/script/view";\nmount(View);\n`);
-  // Packages the view imports but its package doesn't list are added (a few at most).
-  for (const added = new Set<string>(); ; ) {
-    const result = await Bun.build({
-      entrypoints: [entry],
-      outdir,
-      target: "browser",
-      format: "esm",
-      minify: true,
-      naming: "[name].[ext]",
-      external: Object.keys(RUNTIME_MODULES),
-      plugins: [nodeStandIns],
-      define: { "process.env.NODE_ENV": '"production"' },
-      root: pkgDir,
-    } as any).catch((e: any) => ({ success: false as const, logs: [e?.message ?? String(e)] }));
-    if (result.success) break;
-    const msg = result.logs.map(String).join("\n").trim() || "The window's view didn't build.";
-    const name = missingPackage(msg);
-    if (!name || added.has(name) || added.size >= 5) throw new Error(msg);
-    added.add(name);
-    await addPackage(pkgDir, name);
+  try {
+    // Packages the view imports but its package doesn't list are added (a few at most).
+    for (const added = new Set<string>(); ; ) {
+      const result = await Bun.build({
+        entrypoints: [entry],
+        target: "browser",
+        format: "esm",
+        minify: true,
+        naming: "[name].[ext]",
+        external: Object.keys(RUNTIME_MODULES),
+        plugins: [nodeStandIns],
+        define: { "process.env.NODE_ENV": '"production"' },
+        root: pkgDir,
+      } as any).catch((e: any) => ({ success: false as const, logs: e?.errors?.length ? e.errors : [e?.message ?? String(e)] }));
+      if (result.success) {
+        const files: Record<string, Uint8Array> = {};
+        for (const o of result.outputs) files[o.path.replace(/\\/g, "/").replace(/^(\.?\/)+/, "")] = new Uint8Array(await o.arrayBuffer());
+        return files;
+      }
+      const msg = result.logs.map(String).join("\n").trim() || "The window's view didn't build.";
+      const name = missingPackage(msg);
+      if (!name || added.has(name) || added.size >= 5) throw new Error(msg);
+      added.add(name);
+      await addPackage(pkgDir, name);
+    }
+  } finally {
+    rmSync(entry, { force: true });
   }
-  rmSync(entry, { force: true });
 }
 
 /** Node and Bun modules become harmless stand-ins: a view runs in the window, not in Bun. */
@@ -239,18 +265,22 @@ async function themeCss(runtime: string, files: string[]) {
   return compiler.build([...candidates]);
 }
 
-/** The view's page: the import map to the runtime, the theme (unless the window turns it off), the view. */
-function indexHtml(ownCss: boolean) {
-  const imports = Object.fromEntries(Object.entries(RUNTIME_MODULES).map(([spec, f]) => [spec, RUNTIME_URL + f]));
-  return `<!doctype html>
+/** The end of an HTML window's page: it loads again when its files change. */
+const RELOAD = `\n<script>window.yenae && window.yenae.on("${UPDATE_EVENT}", () => location.reload());</script>\n`;
+
+/**
+ * The view's page: the import map to the runtime, the theme (unless the window turns it off),
+ * the view. The runtime comes first by itself, so it can bring an update to a view that failed to load.
+ */
+const INDEX_HTML = `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<script type="importmap">${JSON.stringify({ imports })}</script>
+<script type="importmap">${JSON.stringify({ imports: Object.fromEntries(Object.entries(RUNTIME_MODULES).map(([spec, f]) => [spec, RUNTIME_URL + f])) })}</script>
 <script>if ((window.__YENAE_INIT__ || {}).theme !== false) document.write('<link rel="stylesheet" href="_theme.css">');</script>
-${ownCss ? '<link rel="stylesheet" href="_entry.css">\n' : ""}</head>
-<body><div id="root"></div><script type="module" src="_entry.js"></script></body>
+<link rel="stylesheet" href="_entry.css">
+</head>
+<body><div id="root"></div><script type="module">import "@yenae/script/view";</script><script type="module" src="_entry.js"></script></body>
 </html>
 `;
-}

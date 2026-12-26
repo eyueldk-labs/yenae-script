@@ -1,6 +1,6 @@
 import type { Subprocess } from "bun";
 import type { RunEvent, RunSource, RunSummary, Store } from "./db";
-import type { ScriptInfo, Project } from "./scan";
+import { codeOf, type ScriptInfo, type Project } from "./scan";
 import type { RunMessage, ToRunner } from "./protocol";
 import { Hosts } from "./hosts";
 import type { AskRequest } from "@yenae/script";
@@ -24,6 +24,8 @@ export interface LiveRun extends RunSummary {
   events: RunEvent[];
   /** The script's open windows (the app lists them, so each can be brought forward). */
   windows?: RunWindow[];
+  /** The script's own code changed since it started: a restart picks that up. */
+  outdated?: boolean;
   /** Open question from the script, if it is waiting. */
   pendingAsk: { id: number; request: unknown } | null;
 }
@@ -52,6 +54,11 @@ export interface RunScript {
   icon?: string;
   /** Started on another device: its windows show there, not on this computer's screen. */
   away?: boolean;
+  /** What it was started with, secrets included, to start it again the same way. */
+  params?: Record<string, unknown>;
+  /** Its file, and its code when it started (see codeOf). */
+  file?: string;
+  code?: string;
 }
 
 type Run = LiveRun & {
@@ -394,6 +401,17 @@ export class Runs {
     this.emit({ type: "run", run: this.summary(run) as any });
   }
 
+  /** Files changed: notes which running scripts started with older code. */
+  checkCode() {
+    for (const run of this.live.values()) {
+      if (!run.about?.file) continue;
+      const outdated = codeOf(run.about.file) !== run.about.code;
+      if (!!run.outdated === outdated) continue;
+      run.outdated = outdated;
+      this.emit({ type: "run", run: this.summary(run) });
+    }
+  }
+
   /** A line from the app in a live run's output (what it opened, closed…). */
   note(runId: string, text: string) {
     const run = this.live.get(runId);
@@ -421,6 +439,7 @@ export class Runs {
   private async launch(run: Run, script: ScriptInfo, project: Project, params: Record<string, unknown>, away: boolean) {
     await ensureInstalled(project.dir, (text) => this.push(run, { t: "sys", text, at: Date.now() }));
     if (run.stopping) return this.finish(run, null, null);
+    const code = codeOf(script.file);
     await this.hosts.spawn(run.id, script.path, project.dir, {
       YENAE_PARAMS: JSON.stringify(params),
       YENAE_EXPORT: script.export,
@@ -428,7 +447,7 @@ export class Runs {
       FORCE_COLOR: "0",
       NO_COLOR: "1",
     });
-    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon, away };
+    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon, away, params, file: script.file, code };
     if (run.stopping) this.hosts.kill(run.id);
   }
 
