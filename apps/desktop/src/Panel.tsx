@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
 import { isRemote, isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, ScriptWindow, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -34,6 +34,7 @@ export function Panel({
   opening,
   onClose,
   onEdit,
+  onRename,
   onDelete,
   onWindow,
 }: {
@@ -46,6 +47,7 @@ export function Panel({
   onClose: () => void;
   /** Opens the Edit window, with a change already described if `text` is given. */
   onEdit: (text?: string) => void;
+  onRename: () => void;
   onDelete: () => void;
   onWindow: (w: ScriptWindow) => void;
 }) {
@@ -208,6 +210,7 @@ export function Panel({
 
   const menuItems: MenuEntry[] = [
     { label: "Edit…", icon: Pencil, onSelect: () => onEdit() },
+    { label: "Rename…", icon: TextCursorInput, onSelect: onRename, disabled: !!script.error },
     "separator",
     // These open on the computer itself.
     ...(isRemote()

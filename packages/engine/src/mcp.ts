@@ -3,10 +3,10 @@
  * write, run and schedule scripts. Served at /mcp on the engine's port.
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, relative } from "node:path";
 import type { Engine } from "./engine";
 import { AGENTS_MD } from "./workspace";
-import { insideWorkspace } from "./paths";
+import { insideWorkspace, toPosix } from "./paths";
 import { runId } from "./ids";
 import type { RunEvent } from "./db";
 
@@ -66,6 +66,7 @@ export function mcpTools(engine: Engine): Tool[] {
           .filter((s) => !q || `${s.id} ${s.name} ${s.description ?? ""}`.toLowerCase().includes(q))
           .map((s) => ({
             script: s.id,
+            file: toPosix(relative(engine.settings.workspace, s.file)),
             name: s.name,
             description: s.description,
             params: s.params,
@@ -175,7 +176,7 @@ export function mcpTools(engine: Engine): Tool[] {
       name: "list_runs",
       description: "Recent runs, newest first.",
       inputSchema: obj({ script: str("Optional script path"), limit: { type: "number" } }),
-      call: ({ script, limit }) => engine.store.listRuns(script, Math.min(limit ?? 20, 100)),
+      call: ({ script, limit }) => engine.store.listRuns(script && engine.idOf(script), Math.min(limit ?? 20, 100)),
     },
     {
       name: "set_schedule",
