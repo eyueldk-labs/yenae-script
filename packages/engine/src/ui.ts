@@ -17,7 +17,7 @@ import { join } from "node:path";
 import type { RunWindow } from "./runs";
 import type { ToRunner } from "./protocol";
 import { ICONS, type UiCommand, type UiEvent, type WindowSpec } from "@yenae/script";
-import { buildView } from "./views";
+import { buildView, UPDATE_EVENT, UPDATE_FAILED_EVENT, type BuiltView } from "./views";
 
 /** Where a window was when an update closed it, in logical pixels (as the shell reported it). */
 export interface WindowPlace {
@@ -93,8 +93,16 @@ interface Item {
   opening?: Opening;
   /** A window its script gave an id: "<script id>|<id>". The next run that opens it takes it over. */
   shared?: string;
-  /** What can't change while the window is open; when it differs, a shared window is opened anew. */
+  /** What can't change while the window is open; when it differs, a window taken over is opened anew. */
   look?: string;
+  /** What its files are built from, to build them again when that changes. */
+  source?: { file: string; exportName?: string; pkgDir: string };
+  /** The build it shows. */
+  version?: BuiltView["version"];
+  /** Why the latest change to its files doesn't show. */
+  problem?: string;
+  /** Left open by the run before a restart, for this one to take over. */
+  held?: true;
   /** The view's calls the script hasn't answered yet. */
   calls?: number[];
 }
@@ -103,6 +111,11 @@ export type WindowOpening = Extract<ToShell, { op: "window.open" }>;
 
 /** What a window is when its script doesn't say, for options that can change while it is open. */
 const WINDOW_DEFAULTS = { onTop: false, resizable: true, skipTaskbar: false, visible: true };
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** How long a restarted script gets to take over its windows before they close. */
+const HELD_MS = 10_000;
 
 /** How long a run that lost its window to a newer one gets to give up its hotkeys. */
 const LEAVE_MS = 2000;
@@ -219,6 +232,7 @@ export class Ui {
     const unanswered = new Set(notes.unanswered);
     for (const [label, item] of notes.items) {
       this.items.set(label, item);
+      if (item.held) this.closeUnclaimed(label, item);
       const reopened = this.reopen(label, item);
       // The script still waits to hear that this opened: the shell may have done it by now, or not.
       const asked = notes.unanswered.find(({ run, cmd }) => cmd.op.endsWith(".open") && "id" in cmd && run === item.run && cmd.id === item.id);
@@ -283,7 +297,7 @@ export class Ui {
       return null;
     }
     // A window taken over from an earlier run keeps that run's label.
-    const [label, item] = [...this.items].find(([, i]) => i.run === run && i.id === cmd.id) ?? [Ui.label(run, cmd.id)];
+    const [label, item] = [...this.items].find(([, i]) => i.run === run && i.id === cmd.id && !i.held) ?? [Ui.label(run, cmd.id)];
     switch (cmd.op) {
       case "window.open": {
         const { shared } = cmd.options;
@@ -404,31 +418,35 @@ export class Ui {
     const label = Ui.label(run, cmd.id);
     const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
     const widget = { key: shared ?? `${s.id}|${cmd.id}`, name: s.name, quiet: s.quiet };
-    // The shell ends what a run opened along with it; a shared window can outlive its run.
-    const base = { label, run: shared ? label : run, widget, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
+    // The shell ends what a run opened along with it, but a window can go on with the next run.
+    const base = { label, run: label, widget, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
     const name = `the window “${base.options.title}”`;
     const item: Item = { run, id: cmd.id, kind: "window", state: init.state, name, title: base.options.title, hidden: options.visible === false, away: this.isAway(run), shared };
     this.items.set(label, item);
     try {
       let opening: WindowOpening;
-      let version = "";
       if (url) {
         if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
         opening = { op: "window.open", req: 0, ...base, url };
       } else {
         const runtime = await this.deps.runtime();
-        const built = await buildView(view ?? html!, s.pkgDir, runtime, viewExport);
-        version = built.version;
+        item.source = { file: view ?? html!, exportName: viewExport, pkgDir: s.pkgDir };
+        const built = await buildView(item.source.file, s.pkgDir, runtime, viewExport);
+        item.version = built.version;
         opening = { op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime };
       }
       // It ended while its view was built.
       if (this.items.get(label) !== item) throw new Error("This run has ended.");
-      item.look = JSON.stringify([url, opening.dir, opening.entry, version, init.theme, init.transparent, options.frame !== false, !!options.runInBackground]);
-      const earlier = shared && [...this.items].find(([l, i]) => l !== label && i.shared === shared);
+      item.look = JSON.stringify([url, opening.dir, opening.entry, init.theme, init.transparent, options.frame !== false, !!options.runInBackground]);
+      const others = [...this.items].filter(([l]) => l !== label);
+      const earlier =
+        others.find(([, i]) => i.held && i.run === run && (i.opening as WindowOpening).widget.key === widget.key) ?? (shared ? others.find(([, i]) => i.shared === shared) : undefined);
       if (earlier) {
         const [itsLabel, its] = earlier;
-        this.leaving.set(s.id, Date.now() + LEAVE_MS);
-        this.leave(its);
+        if (!its.held) {
+          this.leaving.set(s.id, Date.now() + LEAVE_MS);
+          this.leave(its);
+        }
         this.items.delete(itsLabel);
         this.changed(its.run);
         if (its.look === item.look) {
@@ -474,10 +492,45 @@ export class Ui {
     for (const call of had.calls ?? []) this.answerCall(label, call, { error: "The script was started again." });
     if (Object.keys(options).length) send({ op: "window.set", label, options });
     this.toViews(label, { kind: "state", state: next.state });
+    this.sendUpdate(label, had.version, next.version);
     if (forward) send({ op: "window.focus", label });
     if (hidden && wanted) this.toRun(next.run, { id: next.id, kind: "hidden" });
     this.deps.note?.(next.run, `Updated ${next.name}, open since an earlier run.`);
     this.changed(next.run);
+  }
+
+  private refreshing = Promise.resolve();
+
+  /** Files changed: open windows show what theirs are built from now, while their scripts run on. */
+  refresh() {
+    return (this.refreshing = this.refreshing.then(async () => {
+      await Promise.all([...this.items].map(([label, item]) => this.refreshWindow(label, item)));
+    }));
+  }
+
+  private async refreshWindow(label: string, item: Item) {
+    const { source } = item;
+    if (!source || !item.opening) return;
+    try {
+      const { version } = await buildView(source.file, source.pkgDir, await this.deps.runtime(), source.exportName);
+      item.problem = undefined;
+      if (this.items.get(label) !== item) return;
+      this.sendUpdate(label, item.version, version);
+      item.version = version;
+    } catch (e) {
+      this.updateFailed(item, e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  private sendUpdate(label: string, had: Item["version"], now: Item["version"]) {
+    if (!Bun.deepEquals(had, now)) this.toViews(label, { kind: "emit", name: UPDATE_EVENT, data: { code: had?.code !== now?.code } });
+  }
+
+  /** The window goes on with what it showed; the run's output says why, once. */
+  private updateFailed(item: Item, problem: string) {
+    if (item.problem === problem) return;
+    item.problem = problem;
+    this.deps.note?.(item.run, `${capital(item.name ?? "a window")} keeps its last version, because the new one has a mistake: ${problem}`);
   }
 
   /** Opens a hotkey, waiting a moment for it if the run this one just took a window from may still have it. */
@@ -503,14 +556,14 @@ export class Ui {
     }
     const item = this.items.get(msg.label);
     if (!item) return;
-    const to = (e: UiEvent) => this.toRun(item.run, e);
+    const to = (e: UiEvent) => item.held || this.toRun(item.run, e);
     if (msg.t === "closed") {
       this.drop(msg.label);
       this.changed(item.run);
-      this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed.`);
+      this.deps.note?.(item.run, `${capital(item.name ?? "a window")} was closed.`);
       to({ id: item.id, kind: "closed" });
     } else if (msg.t === "hidden") {
-      this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed. The script keeps running in the background.`);
+      this.deps.note?.(item.run, `${capital(item.name ?? "a window")} was closed. The script keeps running in the background.`);
       this.setHidden(item, true);
       to({ id: item.id, kind: "hidden" });
     } else if (msg.t === "shown") {
@@ -530,8 +583,11 @@ export class Ui {
 
   /** A window's view called its script or sent it an event. */
   private fromView(item: Item, m: Exclude<FromView, { kind: "hello" }>) {
+    if (m.kind === "emit" && m.name === UPDATE_FAILED_EVENT) return this.updateFailed(item, String(m.data));
+    if (m.kind === "call") (item.calls ??= []).push(Number(m.id));
+    // Its next run isn't there yet: it answers what was asked meanwhile once it takes over.
+    if (item.held) return;
     if (m.kind === "call") {
-      (item.calls ??= []).push(Number(m.id));
       this.toRun(item.run, { id: item.id, kind: "call", call: Number(m.id), name: String(m.name), data: m.data ?? null });
     } else this.toRun(item.run, { id: item.id, kind: "emit", name: String(m.name), data: m.data ?? null });
   }
@@ -619,12 +675,37 @@ export class Ui {
     this.backHere.delete(run);
     let had = false;
     for (const [label, item] of this.items) {
-      if (item.run !== run) continue;
+      if (item.run !== run || item.held) continue;
       this.drop(label);
-      if (item.shared) this.shell?.({ op: "window.close", label });
+      if (item.kind === "window") this.shell?.({ op: "window.close", label });
       else had = true;
     }
     if (had) this.shell?.({ op: "cleanup", run });
+  }
+
+  /** A run is being restarted: takes its windows out of its hands, so they stay open when it ends. */
+  hold(run: string) {
+    // One opened by an older version of the app closes with its run.
+    const held = [...this.items].filter(([label, i]) => i.run === run && i.opening?.op === "window.open" && i.opening.run === label);
+    for (const [, item] of held) item.held = true;
+    /** Leaves them for the run that comes next, for a while. */
+    return (next: string) => {
+      for (const [label, item] of held) {
+        if (this.items.get(label) !== item) continue;
+        item.run = next;
+        this.closeUnclaimed(label, item);
+      }
+      this.changed(next);
+    };
+  }
+
+  private closeUnclaimed(label: string, item: Item) {
+    setTimeout(() => {
+      if (this.items.get(label) !== item) return;
+      this.drop(label);
+      this.shell?.({ op: "window.close", label });
+      this.changed(item.run);
+    }, HELD_MS).unref();
   }
 
   /** The run shows a window that its script's next run takes over. */

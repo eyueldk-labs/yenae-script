@@ -169,6 +169,10 @@ export default function Timer() {
   get a window of its own, or put what differs in it (\`id: params.city\`). What the view keeps itself
   (\`useState\`, typed text) stays, so show results from \`state\`. A scheduled run updates it without
   bringing it to the front. In the same run, opening it again (say, from a hotkey) also gives the same window.
+- **Changes show while it runs**: save a view (or an html window's files) and its open windows update in place,
+  with the script running on. What the view keeps itself (\`useState\`) starts over, so keep what matters in \`state\`.
+  If the new version has a mistake, the window keeps the last one and the run's output says why. A change to the
+  script itself (\`run\`, \`api\`, a window's options) needs a restart: the app offers one, and the windows stay open.
 - **One window, many places**: the person can move any script's window into the windows panel (a click on
   the app's tray icon), keep it on top of other windows, give it a taskbar button, or open it in a browser on
   their phone or another computer, also while it is open here. Nothing to do for it, but make a view that

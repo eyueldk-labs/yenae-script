@@ -11,8 +11,8 @@
  * The app ships React and these components, so a package with a view installs nothing.
  * The components follow shadcn/ui and use the app's theme (light and dark).
  */
-import { createElement, forwardRef, useEffect, useState, type ComponentProps, type ComponentType, type JSX, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { Component, createElement, forwardRef, useEffect, useState, type ComponentProps, type ComponentType, type JSX, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 
 /** What the app puts in a script's window (see the shell's script bridge). */
 interface Bridge {
@@ -52,11 +52,69 @@ export function useScript<S = any, A = Record<string, never>>(): ScriptBridge<S,
   return { state, api: b.api as any, emit: b.emit, on: b.on, window: b.window };
 }
 
-/** Draws a view into the page (the app does this for you). */
-export function mount(View: ComponentType) {
-  const el = document.getElementById("root") ?? document.body.appendChild(document.createElement("div"));
-  createRoot(el).render(createElement(View));
+let root: Root | undefined;
+let shows = 0;
+/** The last view that drew without an error: an update that can't goes back to it. */
+let good: ComponentType | undefined;
+
+class Shown extends Component<{ view: ComponentType }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidMount() {
+    if (!this.state.failed) good = this.props.view;
+  }
+  override componentDidCatch(e: unknown) {
+    if (!good || good === this.props.view) return;
+    updateFailed(e);
+    mount(good);
+  }
+  override render() {
+    return this.state.failed ? null : createElement(this.props.view);
+  }
 }
+
+/** Draws a view into the page (the app does this for you), in place of the one there. */
+export function mount(View: ComponentType) {
+  root ??= createRoot(document.getElementById("root") ?? document.body.appendChild(document.createElement("div")));
+  root.render(<Shown key={++shows} view={View} />);
+}
+
+// ---------------------------------------------------------------- live updates
+
+/** Loads the page's stylesheets anew; the old ones stay until the new are there. */
+function reloadStyles(version: number) {
+  const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter((l) => /\/_(theme|entry)\.css$/.test(new URL(l.href).pathname));
+  return Promise.all(
+    links.map(
+      (old) =>
+        new Promise<void>((resolve) => {
+          const link = old.cloneNode() as HTMLLinkElement;
+          link.href = `${new URL(old.href).pathname}?v=${version}`;
+          link.onload = () => (old.remove(), resolve());
+          link.onerror = () => (link.remove(), resolve());
+          old.after(link);
+        }),
+    ),
+  );
+}
+
+function updateFailed(e: unknown) {
+  bridge().emit("yenae:update-failed", e instanceof Error ? e.message : String(e));
+}
+
+let updating = Promise.resolve();
+(globalThis as any).yenae?.on("yenae:update", ({ code }: { code: boolean }) => {
+  updating = updating
+    .then(async () => {
+      const version = Date.now();
+      await reloadStyles(version);
+      // It mounts itself over the view that is there.
+      if (code) await import(new URL(`_entry.js?v=${version}`, document.baseURI).href);
+    })
+    .catch(updateFailed);
+});
 
 // ---------------------------------------------------------------- components (shadcn/ui style)
 
