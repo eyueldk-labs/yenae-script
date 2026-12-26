@@ -31,6 +31,11 @@ photo-tools/
 - Add npm packages with \`bun add <pkg>\` inside the package. The app installs when package.json changes.
 - Every package depends on \`"@yenae/script": "file:../.yenae/sdk"\` (the app's SDK).
 - Scripts run with Bun from their package folder. The app shows scripts grouped by package.
+- **Renaming is safe.** The app shows a script's \`name\` and a package's \`displayName\` (package.json, any
+  text; without it, \`name\`), so change those to rename what people see. A script keeps its id, history,
+  schedule and settings. That also holds when you rename its file, its export or the package's folder:
+  move the folder whole, with its \`.yenae-id\` file, and change one of these at a time. Don't edit or
+  copy \`.yenae-id\`.
 
 ## Writing a script
 

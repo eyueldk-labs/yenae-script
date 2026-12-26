@@ -198,6 +198,11 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .pack { min-width: 0; display: flex; flex-direction: column; }
 .pack > .tiles { flex: 1; }
 .pack-name { margin: 0 0 10px; font-size: 14px; font-weight: 650; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-head { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; min-height: 20px; }
+.pack-head .pack-name { margin: 0; min-width: 0; }
+.pack-head .ib { flex: none; min-width: 26px; min-height: 26px; margin: -3px 0; padding: 0; opacity: 0; }
+.pack:hover .pack-head .ib, .pack-head .ib:focus-visible { opacity: 1; }
+@media (hover: none) { .pack-head .ib { opacity: 1; } }
 .pack-name::first-letter { text-transform: uppercase; }
 /* Cards: an icon and the one thing to do now, the name, what it does, how it is doing,
    and at the bottom the script's windows. */

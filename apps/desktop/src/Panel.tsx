@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
+import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
 import { isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -34,6 +34,7 @@ export function Panel({
   opening,
   onClose,
   onEdit,
+  onRename,
   onDelete,
 }: {
   api: Api;
@@ -45,6 +46,7 @@ export function Panel({
   onClose: () => void;
   /** Opens the Edit window, with a change already described if `text` is given. */
   onEdit: (text?: string) => void;
+  onRename: () => void;
   onDelete: () => void;
 }) {
   const schedule = state.schedules.find((s) => s.script === script.id) ?? null;
@@ -206,6 +208,7 @@ export function Panel({
 
   const menuItems: MenuEntry[] = [
     { label: "Edit…", icon: Pencil, onSelect: () => onEdit() },
+    { label: "Rename…", icon: TextCursorInput, onSelect: onRename, disabled: !!script.error },
     "separator",
     { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
     { heading: "For developers" },

@@ -3,6 +3,7 @@ import { basename, join, relative } from "node:path";
 import { OLD_API, type ScriptMeta } from "@yenae/script";
 import { RUN_SCRIPT, toPosix } from "./paths";
 import type { Store } from "./db";
+import { Identities } from "./identity";
 import { addPackage, ensureInstalled, missingPackage } from "./install";
 
 /**
@@ -10,16 +11,19 @@ import { addPackage, ensureInstalled, missingPackage } from "./install";
  * "exports" or "main", else src/index.ts) exports the scripts.
  */
 export interface Project {
-  /** Workspace-relative folder, e.g. "photo-tools" or "work/reports". */
+  /** The folder it was first found in; it stays when the folder is renamed (see identity.ts). */
   id: string;
+  /** Workspace-relative folder, e.g. "photo-tools" or "work/reports". */
+  folder: string;
   dir: string;
+  /** package.json's "displayName", else its "name". */
   name: string;
   /** The entry file, or null when the package has none (then it has no scripts). */
   entry: string | null;
 }
 
 export interface ScriptInfo {
-  /** "photo-tools" for the package's default export, "photo-tools#rename" for a named one. */
+  /** "photo-tools" for the package's default export, "photo-tools#rename" for a named one. It stays when either is renamed. */
   id: string;
   /** The package's id. */
   project: string;
@@ -78,7 +82,9 @@ export function findProjects(workspace: string, depth = 3): Project[] {
     }
     if (dir !== workspace && entries.some((e) => e.isFile() && e.name === "package.json")) {
       const pkg = readJson(join(dir, "package.json")) ?? {};
-      out.push({ id: toPosix(relative(workspace, dir)), dir, name: pkg.name ?? basename(dir), entry: findEntry(dir) });
+      const folder = toPosix(relative(workspace, dir));
+      const name = [pkg.displayName, pkg.name].find((n) => typeof n === "string" && n.trim()) ?? basename(dir);
+      out.push({ id: folder, folder, dir, name, entry: findEntry(dir) });
       return;
     }
     if (d === 0) return;
@@ -119,8 +125,6 @@ export function findLegacy(workspace: string): string[] {
   walk(workspace, 3);
   return out.sort();
 }
-
-export const scriptId = (project: string, exp: string) => (exp === "default" ? project : `${project}#${exp}`);
 
 /** "update-extension" -> "Update extension" */
 function titleFrom(s: string) {
@@ -227,6 +231,8 @@ const SDK_API = "sdk2";
 
 export async function scanWorkspace(workspace: string, store: Store): Promise<{ projects: Project[]; scripts: ScriptInfo[] }> {
   const projects = findProjects(workspace);
+  const identities = new Identities(store, workspace);
+  identities.name(projects);
   const scripts: ScriptInfo[] = [];
   await Promise.all(
     projects
@@ -267,19 +273,28 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
               return;
             }
           }
-          for (const { export: exp, meta } of described) {
-            const file = meta.file && existsSync(meta.file) ? meta.file : entry;
+          const found = described.map(({ export: exp, meta }) => ({
+            export: exp,
+            meta,
+            name: meta.name || titleFrom(exp === "default" ? basename(project.dir) : exp),
+            path: meta.file && existsSync(meta.file) ? meta.file : entry,
+          }));
+          const ids = identities.scriptIds(
+            project.id,
+            found.map((f) => ({ export: f.export, name: f.name, file: toPosix(relative(project.dir, f.path)) })),
+          );
+          for (const [i, { export: exp, meta, name, path: file }] of found.entries()) {
             let source = "";
             try {
               source = readFileSync(file, "utf8");
             } catch {}
             scripts.push({
-              id: scriptId(project.id, exp),
+              id: ids[i]!,
               project: project.id,
               export: exp,
               path: entry,
               file,
-              name: meta.name || titleFrom(exp === "default" ? basename(project.dir) : exp),
+              name,
               description: meta.description,
               icon: typeof meta.icon === "string" ? meta.icon : undefined,
               params: meta.params ?? {},
@@ -292,6 +307,7 @@ export async function scanWorkspace(workspace: string, store: Store): Promise<{ 
         }),
       ),
   );
+  identities.save();
   scripts.sort((a, b) => a.id.localeCompare(b.id));
   return { projects, scripts };
 }

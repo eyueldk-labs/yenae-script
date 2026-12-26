@@ -176,6 +176,55 @@ export function NewScriptDialog({
   );
 }
 
+export function RenameDialog({ what, name, onClose, onRename }: { what: "script" | "package"; name: string; onClose: () => void; onRename: (name: string) => Promise<unknown> }) {
+  const [to, setTo] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    if (busy || !to.trim()) return;
+    if (to.trim() === name) return onClose();
+    setBusy(true);
+    setErr(null);
+    try {
+      await onRename(to);
+      onClose();
+    } catch (e: any) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title={`Rename ${what}`} onClose={onClose}>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div className="field">
+          <label htmlFor="rename-to">Name</label>
+          <input id="rename-to" value={to} maxLength={80} onChange={(e) => setTo(e.target.value)} onFocus={(e) => e.target.select()} autoFocus />
+          <div className="hint">{what === "script" ? "Its history, schedule and settings stay." : "Its scripts keep their history, schedules and settings."}</div>
+        </div>
+        {err && (
+          <div className="msg bad" role="alert">
+            {err}
+          </div>
+        )}
+        <div className="row wrap end dialog-actions">
+          <button type="button" className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={busy || !to.trim()}>
+            {busy ? "Renaming…" : "Rename"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 export function ConfirmDeleteDialog({ name, onClose, onDelete }: { name: string; onClose: () => void; onDelete: () => void }) {
   return (
     <Dialog title={`Delete ${name}?`} onClose={onClose}>

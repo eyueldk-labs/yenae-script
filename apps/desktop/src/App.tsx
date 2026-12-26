@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import { Eye, MessageCircleQuestion, Plus, RefreshCw, RotateCcw, Search, Settings, Sparkles, Undo2, X } from "lucide-react";
 import { Api, EngineError, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
 import { missing, startValues } from "./Form";
-import { ConfirmDeleteDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
+import { ConfirmDeleteDialog, NewScriptDialog, RenameDialog, SettingsDialog, modalOpen } from "./Dialogs";
 import { EditScriptDialog } from "./EditScript";
 import { Home, attentionOf, packagesOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
@@ -33,6 +33,7 @@ export function App() {
   const [opening, setOpening] = useState<Opening>({ key: 0 });
   const [dialog, setDialog] = useState<null | "new" | "settings">(null);
   const [editing, setEditing] = useState<{ id: string; text?: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ what: "script" | "package"; id: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   // After deleting: "Deleted X · Undo", until dismissed or replaced.
   const [undo, setUndo] = useState<{ trash: string; name: string } | null>(null);
@@ -525,6 +526,8 @@ export function App() {
             onOpen={(id, focus, run) => open(id, { focus, run })}
             onRun={quickRun}
             onEdit={(id) => setEditing({ id })}
+            onRename={(id) => setRenaming({ what: "script", id })}
+            onRenamePackage={(id) => setRenaming({ what: "package", id })}
             onDelete={(id) => setDeleting(id)}
             onError={(e) => setError(e.message)}
             query={query}
@@ -551,6 +554,7 @@ export function App() {
           opening={opening}
           onClose={close}
           onEdit={(text) => setEditing({ id: script.id, text })}
+          onRename={() => setRenaming({ what: "script", id: script.id })}
           onDelete={() => setDeleting(script.id)}
         />
       )}
@@ -606,6 +610,17 @@ export function App() {
             open(id, { tab: "changes" });
           }}
           onSaved={refresh}
+        />
+      )}
+      {renaming && (
+        <RenameDialog
+          what={renaming.what}
+          name={(renaming.what === "script" ? state.scripts : state.projects).find((x) => x.id === renaming.id)?.name ?? ""}
+          onClose={() => setRenaming(null)}
+          onRename={async (name) => {
+            await (renaming.what === "script" ? api.renameScript : api.renamePackage)(renaming.id, name);
+            await refresh();
+          }}
         />
       )}
       {deleting && (

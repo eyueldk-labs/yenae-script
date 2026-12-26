@@ -138,6 +138,12 @@ export function serve(engine: Engine) {
           case "/api/script/file":
             if (req.method === "POST") return json(req, await engine.writeFile(body.script, String(body.path ?? ""), String(body.text ?? "")));
             return json(req, engine.readFile(q("id") ?? "", q("path") ?? ""));
+          case "/api/script/rename":
+            await engine.renameScript(body.script, body.name);
+            return json(req, { ok: true });
+          case "/api/package/rename":
+            await engine.renamePackage(body.package, body.name);
+            return json(req, { ok: true });
           case "/api/script/delete":
             return json(req, { trash: await engine.deleteScript(body.script) });
           case "/api/script/restore":
