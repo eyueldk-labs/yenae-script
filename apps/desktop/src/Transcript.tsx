@@ -160,7 +160,7 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
             <i />
             <i />
           </span>
-          {run.status === "waiting" ? "Waiting for your answer" : "Working"}
+          {run.stopping ? "Stopping" : run.status === "waiting" ? "Waiting for your answer" : "Working"}
         </div>
       )}
     </div>

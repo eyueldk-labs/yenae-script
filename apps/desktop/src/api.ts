@@ -69,6 +69,8 @@ export interface RunSummary {
   startedAt: number;
   endedAt: number | null;
   pendingAsk?: { id: number; request: AskRequest } | null;
+  /** Stop was pressed and it hasn't ended yet. */
+  stopping?: boolean;
   /** A running script's windows (hidden: closed by the person, still there to bring back). */
   windows?: ScriptWindow[];
 }

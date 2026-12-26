@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
 import { isRemote, isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, ScriptWindow, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
@@ -10,7 +10,7 @@ import { usePick } from "./AgentPicker";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
 import { Menu, type MenuEntry } from "./Menu";
-import { WindowButton } from "./Home";
+import { StopButton, WindowButton } from "./Home";
 import { Glyph, hueOf } from "./icons";
 import { MOD, SOURCE, STATUS, agentOf, fmtAgo, fmtDur, fmtParams, isLive, lastLabel } from "./fmt";
 import { store } from "./store";
@@ -406,7 +406,7 @@ export function Panel({
             {label}
             {extra && <span className="count">{extra}</span>}
             {id === "schedule" && scheduleOn && <span className="count on">On</span>}
-            {id === "changes" && liveAgent && <span className="count on">{liveAgent.status === "waiting" ? "Needs you" : "Working"}</span>}
+            {id === "changes" && liveAgent && <span className="count on">{liveAgent.stopping ? "Stopping…" : liveAgent.status === "waiting" ? "Needs you" : "Working"}</span>}
           </button>
         ))}
       </div>
@@ -463,16 +463,14 @@ export function Panel({
                 <span className={`dot ${live.status}`} aria-hidden />
                 <div className="grow">
                   <div className="live-status" role="status">
-                    {STATUS[live.status]}
+                    {live.stopping ? "Stopping…" : STATUS[live.status]}
                   </div>
                   <div className="muted small">
                     Started {fmtAgo(live.startedAt)}
                     {SOURCE[live.source] ? ` · ${SOURCE[live.source]}` : ""}
                   </div>
                 </div>
-                <button className="act stop" onClick={() => api.stop(live.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
-                  <Square size={11} fill="currentColor" aria-hidden /> Stop
-                </button>
+                <StopButton run={live} onStop={() => api.stop(live.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
               </div>
             ) : null}
             {live?.windows?.length ? (
