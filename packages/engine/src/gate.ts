@@ -105,8 +105,9 @@ export function serveGate(engine: Engine, remote: Remote): Gate {
     }
     const file = resolve(dir, `.${path}`);
     if (!file.startsWith(resolve(dir) + sep) || !(await Bun.file(file).exists())) return new Response("Not found", { status: 404, headers: HEADERS });
-    // Built files have their content's hash in their name.
-    return new Response(Bun.file(file), { headers: { ...HEADERS, "cache-control": "private, max-age=31536000, immutable" } });
+    // Built files have their content's hash in their name; the icons and what makes it installable don't.
+    const cache = path.startsWith("/assets/") ? "private, max-age=31536000, immutable" : "no-cache";
+    return new Response(Bun.file(file), { headers: { ...HEADERS, "cache-control": cache } });
   }
 
   const gate: Gate = {

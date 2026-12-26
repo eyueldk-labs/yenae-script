@@ -545,6 +545,7 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
   .file-tree { max-height: 128px; border-right: 0; border-bottom: 1px solid var(--line); }
 }
 .note-bar { border-color: var(--line); background: var(--bg); }
+.form > .note-bar { margin: 0; padding: 0; background: none; }
 .code-editor { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--code); }
 .code-editor .cm-editor { height: min(56vh, 520px); font-size: 13px; background: var(--code); color: var(--text); }
 .code-editor .cm-editor.cm-focused { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: -2px; }
