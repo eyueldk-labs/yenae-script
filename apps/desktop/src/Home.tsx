@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, MessageCircleQuestion, Pencil, Play, Settings2, Square, TextCursorInput, Trash2 } from "lucide-react";
+import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, LoaderCircle, MessageCircleQuestion, Pencil, Play, Settings2, Square, TextCursorInput, Trash2 } from "lucide-react";
 import { isRemote, type Api, type ParamSpec, type RunDetail, type RunSummary, type Script, type ScriptWindow, type State } from "./api";
 import { Glyph, hueOf } from "./icons";
 import { Menu, type MenuEntry } from "./Menu";
@@ -13,6 +13,7 @@ type Badge = { kind: "failed" | "waiting" | "running" | "error"; text: string } 
 export function badgeOf(script: Script, state: State, runs: Record<string, RunDetail>): Badge {
   const live = Object.values(runs).find((r) => r.script === script.id && isLive(r));
   if (live?.status === "waiting") return { kind: "waiting", text: "Needs your answer" };
+  if (live?.stopping) return { kind: "running", text: "Stopping…" };
   if (live) return { kind: "running", text: live.source === "agent" ? `${live.params.agent ?? "AI"} is writing it` : state.alwaysOn.includes(script.id) ? "Always on" : "Running" };
   if (state.alwaysOn.includes(script.id) && !script.error) return { kind: "running", text: "Always on · starting again" };
   const sched = state.schedules.find((s) => s.script === script.id && s.enabled);
@@ -339,6 +340,16 @@ export function WindowButton({ window: w, onShow }: { window: ScriptWindow; onSh
   );
 }
 
+/** Stops a script. Says so from the click until it has ended, and can't be pressed twice. */
+export function StopButton({ run, label, title, onStop }: { run: RunDetail; label?: string; title?: string; onStop: () => void }) {
+  return (
+    <button className="act stop" aria-label={run.stopping ? undefined : label} title={run.stopping ? undefined : title} disabled={run.stopping} onClick={onStop}>
+      {run.stopping ? <LoaderCircle size={13} className="spin" aria-hidden /> : <Square size={11} fill="currentColor" aria-hidden />}
+      {run.stopping ? "Stopping…" : "Stop"}
+    </button>
+  );
+}
+
 /** The one thing to do with a script now, coloured by what it does: green runs, red stops, amber needs you. */
 function CardAction({
   script,
@@ -371,9 +382,7 @@ function CardAction({
     );
   if (live)
     return (
-      <button className="act stop" aria-label={`Stop ${script.name}`} title={alwaysOn ? "Stop, and turn off Always on" : "Stop"} onClick={() => onStop(live.id)}>
-        <Square size={11} fill="currentColor" aria-hidden /> Stop
-      </button>
+      <StopButton run={live} label={`Stop ${script.name}`} title={alwaysOn ? "Stop, and turn off Always on" : "Stop"} onStop={() => onStop(live.id)} />
     );
   if (script.error) return null;
   if (missing(script.params, values).length)

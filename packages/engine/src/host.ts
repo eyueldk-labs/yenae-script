@@ -16,6 +16,7 @@ import { join } from "node:path";
 import type { Subprocess } from "bun";
 import type { FromHost, HostRecord, RunMessage, ToHost } from "./protocol";
 import { onLines } from "./lines";
+import { drained, killTree, readText } from "./proc";
 
 /** How long scripts go on without an app, if an update never brings it back. */
 const HOLD_MS = Number(process.env.YENAE_HOLD_MS ?? 10 * 60_000);
@@ -31,7 +32,11 @@ const hostsDir = join(dataDir, "hosts");
 const recordPath = join(hostsDir, `${id}.json`);
 const token = crypto.randomUUID();
 
-const procs = new Map<string, Subprocess>();
+interface Running {
+  proc: Subprocess;
+  stopped: boolean;
+}
+const running = new Map<string, Running>();
 let engine: Socket | null = null;
 /** The last engine's notes; set from `hold` until the engine that took over has settled. */
 let saved: { notes: unknown } | null = null;
@@ -77,6 +82,7 @@ async function spawn({ run, cmd, cwd, env }: Extract<ToHost, { t: "spawn" }>) {
       stderr: "pipe",
       serialization: "json",
       windowsHide: true,
+      detached: process.platform !== "win32", // See killTree.
       env: { ...process.env, ...env },
       ipc(msg) {
         said({ t: "ipc", run, msg });
@@ -92,37 +98,29 @@ async function spawn({ run, cmd, cwd, env }: Extract<ToHost, { t: "spawn" }>) {
     said({ t: "exit", run, code: 1 });
     return;
   }
-  procs.set(run, proc);
-  const pump = async (from: ReadableStream<Uint8Array>, stream: "out" | "err") => {
-    const decoder = new TextDecoder();
-    for await (const chunk of from) said({ t: "out", run, stream, text: decoder.decode(chunk, { stream: true }) });
-  };
+  const script: Running = { proc, stopped: false };
+  running.set(run, script);
+  const enough = drained(proc, () => script.stopped);
+  const pump = (from: ReadableStream<Uint8Array>, stream: "out" | "err") => readText(from, enough, (text) => said({ t: "out", run, stream, text }));
   await Promise.all([pump(proc.stdout, "out"), pump(proc.stderr, "err")]);
   const code = await proc.exited;
-  procs.delete(run);
+  running.delete(run);
   said({ t: "exit", run, code: done ? 0 : code });
 }
 
 /** Stops a script and anything it started. */
-function killTree(proc: Subprocess) {
-  if (process.platform === "win32") {
-    // Kills child processes too; proc.kill() alone would leave them running.
-    Bun.spawn(["taskkill", "/pid", String(proc.pid), "/T", "/F"], { stdout: "ignore", stderr: "ignore", windowsHide: true });
-  } else {
-    proc.kill("SIGTERM");
-    setTimeout(() => {
-      if (proc.exitCode === null) proc.kill("SIGKILL");
-    }, 3000).unref();
-  }
+function stop(run: Running) {
+  run.stopped = true;
+  killTree(run.proc);
 }
 
 async function quit() {
   if (quitting) return;
   quitting = true;
   rmSync(recordPath, { force: true });
-  const live = [...procs.values()];
-  live.forEach(killTree);
-  await Promise.race([Promise.all(live.map((p) => p.exited)), Bun.sleep(5000)]);
+  const live = [...running.values()];
+  live.forEach(stop);
+  await Promise.race([Promise.all(live.map((r) => r.proc.exited)), Bun.sleep(5000)]);
   process.exit(0);
 }
 
@@ -133,12 +131,12 @@ function handle(msg: ToHost) {
       break;
     case "send":
       try {
-        procs.get(msg.run)?.send(msg.msg);
+        running.get(msg.run)?.proc.send(msg.msg);
       } catch {} // It just ended; its exit is on the way.
       break;
     case "kill": {
-      const proc = procs.get(msg.run);
-      if (proc) killTree(proc);
+      const script = running.get(msg.run);
+      if (script) stop(script);
       break;
     }
     case "pause":

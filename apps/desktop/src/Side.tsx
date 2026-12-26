@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Square } from "lucide-react";
+import { ArrowUp, LoaderCircle, Square } from "lucide-react";
 import type { Api, RunDetail, Script, State } from "./api";
 import { AgentPicker, usePick } from "./AgentPicker";
 import { AskInput } from "./AskInput";
@@ -59,6 +59,9 @@ export function Side({
   // What a message or Stop goes to: the work already under way in the conversation shown.
   const target = subject ? changing : live.find((r) => r.script === CHAT && conversationOf(r) === conversation);
 
+  // One that is stopping takes nothing more: a message starts anew once it has ended.
+  const steering = target && !target.stopping;
+
   const send = async () => {
     const message = draft.trim();
     if (!message || busy || !pick) return;
@@ -66,7 +69,7 @@ export function Side({
     setErr(null);
     try {
       // While it works, a message goes to it straight away (to steer it).
-      if (target) await api.say(target.id, message);
+      if (steering) await api.say(target.id, message);
       else if (subject) await api.editWith(subject.id, pick, message);
       else onConversation((await api.chat(pick, message, conversation ?? undefined)).conversation);
       onDraft("");
@@ -162,13 +165,13 @@ export function Side({
             <AskInput
               value={draft}
               onChange={onDraft}
-              label={!subject ? "Ask AI" : target ? "Add to the change in progress" : "Ask for a change to this script"}
-              placeholder={target ? "Add to this…" : subject ? "Ask for a change…" : "Ask anything…"}
+              label={!subject ? "Ask AI" : steering ? "Add to the change in progress" : "Ask for a change to this script"}
+              placeholder={steering ? "Add to this…" : subject ? "Ask for a change…" : "Ask anything…"}
             />
             <AgentPicker api={api} harnesses={state.harnesses} up />
             {target && !draft.trim() ? (
-              <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => api.stop(target.id).catch((e) => setErr(e.message))}>
-                <Square size={13} fill="currentColor" aria-hidden />
+              <button className="send-btn stop-btn" type="button" disabled={target.stopping} aria-label={target.stopping ? "Stopping…" : "Stop"} title={target.stopping ? "Stopping…" : "Stop"} onClick={() => api.stop(target.id).catch((e) => setErr(e.message))}>
+                {target.stopping ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Square size={13} fill="currentColor" aria-hidden />}
               </button>
             ) : (
               <button className="primary send-btn" type="submit" disabled={!draft.trim() || busy} aria-label="Send" title="Send (Enter)">
