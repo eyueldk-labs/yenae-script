@@ -163,7 +163,7 @@ export function serveGate(engine: Engine, remote: Remote): Gate {
     const label = tickets.get(ticket)?.label;
     const w = label && engine.ui.opened(label);
     if (!w || !w.dir) return none();
-    const file = w.files?.[name] ?? (await fileIn(w.dir, name));
+    const file = w.files && Object.hasOwn(w.files, name) ? w.files[name]! : await fileIn(w.dir, name);
     if (!file) return none();
     if (!/\.html?$/i.test(name)) return new Response(Bun.file(file), { headers: VIEW_HEADERS });
     const html = await Bun.file(file).text();

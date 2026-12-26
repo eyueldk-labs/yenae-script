@@ -70,6 +70,7 @@ beforeAll(async () => {
     script("shared", `id: "s", html: "./w.html", state: { n: 1 }`),
     script("background", `html: "./w.html", runInBackground: true`),
     script("again", `html: "./w.html"`, `w.set({ visible: false }); w.set({ visible: true }); w.focus(); w.set({ title: "Set" });`),
+    script("later", `html: "./w.html", visible: false`, `w.set({ visible: true }); w.focus(); w.set({ title: "Set" });`),
     script("site", `url: "https://example.com/"`),
   ]);
   writeFileSync(join(dir, "ws/w/src/scripts/w.html"), "<!doctype html>\n<html><head><title>W</title></head><body>hi</body></html>");
@@ -132,7 +133,7 @@ test("a window's page is sandboxed and only served under a ticket, which ends wi
   // The state can't end the script it is written in.
   expect(html.split("</script>")).toHaveLength(2);
 
-  for (const path of ["../../../../../data/settings.json", "..%2f..%2f..%2f..%2f..%2fdata%2fsettings.json", "nothing.js", ""]) expect([path, (await ask(`/window/${ticket}/${path}`)).status]).toEqual([path, 404]);
+  for (const path of ["../../../../../data/settings.json", "..%2f..%2f..%2f..%2f..%2fdata%2fsettings.json", "nothing.js", "constructor", ""]) expect([path, (await ask(`/window/${ticket}/${path}`)).status]).toEqual([path, 404]);
   expect((await ask(src.replace(ticket, "guess"))).status).toBe(404);
   expect((await ask("/_runtime/view.js")).status).toBe(200);
   expect((await ask("/_runtime/..%2f..%2fsettings.json")).status).toBe(404);
@@ -163,9 +164,9 @@ test("a removed device's window stops hearing and telling at once", async () => 
   expect(d.heard).toHaveLength(1);
 }, 30_000);
 
-test("started on another device, it stays off the computer's screen until someone there asks for it", async () => {
+test.each(["w#again", "w#later"])("started on another device, %s stays off the computer's screen until someone there asks for it", async (script) => {
   const d = await device();
-  const run = await d.run("w#again");
+  const run = await d.run(script);
   const { label } = await until(() => engine.ui.windows(run).find((w) => w.title === "Set"));
   expect(ops("window.open")[0].options.visible).toBe(false);
   expect(ops("window.focus")).toEqual([]);

@@ -219,6 +219,7 @@ export class Api {
   private windows = new Map<string, (msg: WindowMsg) => void>();
   /** Runs started from this page. */
   readonly started = new Set<string>();
+  private startedListener?: () => void;
 
   constructor(private conn: Conn) {}
 
@@ -248,8 +249,16 @@ export class Api {
   run = async (script: string, params: Record<string, unknown>) => {
     const run = await this.req<{ id: string }>("/api/run", { script, params });
     this.started.add(run.id);
+    this.startedListener?.();
     return run;
   };
+  /** Hears that a run was started from this page. Returns a function that stops it. */
+  onStarted(fn: () => void) {
+    this.startedListener = fn;
+    return () => {
+      if (this.startedListener === fn) this.startedListener = undefined;
+    };
+  }
   runs = (script: string) => this.req<RunSummary[]>(`/api/runs?script=${encodeURIComponent(script)}&limit=50`);
   getRun = (id: string) => this.req<RunDetail>(`/api/run/get?id=${encodeURIComponent(id)}`);
   stop = (run: string) => this.req("/api/run/stop", { run });

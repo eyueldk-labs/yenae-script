@@ -10,7 +10,8 @@ import { holdModal } from "./Dialogs";
 import { isLive } from "./fmt";
 
 const HASH = "#window=";
-const labelInAddress = () => (isRemote() && location.hash.startsWith(HASH) ? decodeURIComponent(location.hash.slice(HASH.length)) : null);
+/** Labels hold only letters, digits and dashes. */
+const labelInAddress = () => (isRemote() && location.hash.startsWith(HASH) ? location.hash.slice(HASH.length) : null);
 
 /** The window this page is all about: one opened in a browser window of its own. */
 export const aloneLabel = () => (location.search === "?own" ? labelInAddress() : null);
@@ -20,44 +21,38 @@ const allWindows = (runs: Record<string, RunSummary>) => Object.values(runs).fla
 /** Which script's window the launcher shows, kept in the address so the browser's Back leaves it. */
 export function useOpenWindow(api: Api | null, runs: Record<string, RunSummary>) {
   const [label, setLabel] = useState(labelInAddress);
-  // The browser goes back a moment later; asked twice, it would leave the app.
-  const leaving = useRef(false);
   useEffect(() => {
     if (!isRemote()) return;
-    const look = () => {
-      leaving.current = false;
-      setLabel(labelInAddress());
-    };
+    const look = () => setLabel(labelInAddress());
     window.addEventListener("popstate", look);
     return () => window.removeEventListener("popstate", look);
   }, []);
   const open = useCallback((to: string) => {
-    const url = HASH + encodeURIComponent(to);
-    if (labelInAddress()) history.replaceState(history.state, "", url);
-    else history.pushState({ pushed: true }, "", url);
+    if (labelInAddress()) history.replaceState(null, "", HASH + to);
+    else history.pushState(null, "", HASH + to);
     setLabel(to);
   }, []);
   const back = useCallback(() => {
-    if (leaving.current) return;
-    if (history.state?.pushed) {
-      leaving.current = true;
-      return history.back();
-    }
+    // Not history.back(): links followed inside the window are in the history too.
     history.replaceState(null, "", "/");
     setLabel(null);
   }, []);
 
   // A script started here shows its windows here, as they open.
   const seen = useRef(new Set<string>());
+  const [started, again] = useState(0);
+  useEffect(() => api?.onStarted(() => again((n) => n + 1)), [api]);
   useEffect(() => {
     if (!api || !isRemote()) return;
     for (const w of allWindows(runs)) {
       const key = `${w.run} ${w.label}`;
+      // Closed to the background, it shows again when its script says so.
+      if (w.hidden) seen.current.delete(key);
       if (!api.started.has(w.run) || w.hidden || w.url || seen.current.has(key)) continue;
       seen.current.add(key);
       open(w.label);
     }
-  }, [api, runs, open]);
+  }, [api, runs, open, started]);
 
   return { label, title: label ? allWindows(runs).find((w) => w.label === label)?.title : undefined, open, back };
 }
@@ -74,16 +69,25 @@ function Frame({ api, label, online, onPage, onClosed, onBack }: { api: Api; lab
   useEffect(() => {
     if (!online || page) return;
     let gone = false;
-    api.window(label).then(
-      (p) => {
-        if (gone) return;
-        setPage(p);
-        now.current.onPage?.(p);
-      },
-      (e) => !gone && setError(e.message),
-    );
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const ask = () =>
+      api.window(label).then(
+        (p) => {
+          if (gone) return;
+          setError(null);
+          setPage(p);
+          now.current.onPage?.(p);
+        },
+        (e) => {
+          if (gone) return;
+          setError(e.message);
+          retry = setTimeout(ask, 2000);
+        },
+      );
+    ask();
     return () => {
       gone = true;
+      clearTimeout(retry);
     };
   }, [api, label, online, page]);
 
@@ -170,7 +174,7 @@ export function ScriptWindowView({ api, label, title, online, onBack }: { api: A
             aria-label="Open in its own window"
             title="Open in its own window"
             onClick={() => {
-              if (window.open(`/?own${HASH}${encodeURIComponent(label)}`, label, `popup,width=${width},height=${height}`)) onBack();
+              if (window.open(`/?own${HASH}${label}`, label, `popup,width=${width},height=${height}`)) onBack();
             }}
           >
             <ExternalLink size={16} aria-hidden />
@@ -208,5 +212,5 @@ export function WindowAlone({ label }: { label: string }) {
   };
   if (note) return <div className="center muted">{note}</div>;
   if (!api) return <div className="center muted">Opening…</div>;
-  return <Frame api={api} label={label} online={online} onPage={(p) => (document.title = p.title)} onClosed={leave} onBack={leave} />;
+  return <Frame api={api} label={label} online={online} onPage={(p) => (document.title = p.title)} onClosed={leave} onBack={() => {}} />;
 }

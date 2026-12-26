@@ -51,7 +51,8 @@ function bridge(init: WindowOpening["init"], ticket: string) {
     }
   };
   const calls = new Map<number, { resolve(value: unknown): void; reject(e: Error): void }>();
-  let next = 1;
+  // Not from 1: answers to the page's earlier self can still come after a reload.
+  let next = Date.now();
   w.yenae = {
     state: init.state,
     api: new Proxy(
@@ -96,6 +97,6 @@ export function withBridge(html: string, init: WindowOpening["init"], ticket: st
   // A state can hold "</script>".
   const args = [init, ticket].map((a) => JSON.stringify(a).replaceAll("<", "\\u003c")).join(", ");
   // Straight after the doctype: the browser puts it in the head, whether or not the page spells one out.
-  const [doctype] = /^\s*(<!doctype[^>]*>)?/i.exec(html)!;
+  const [doctype] = /^\s*(?:<!--[\s\S]*?-->\s*)*(<!doctype[^>]*>)?/i.exec(html)!;
   return `${doctype}<script>(${bridge})(${args});</script>${html.slice(doctype.length)}`;
 }

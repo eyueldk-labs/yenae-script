@@ -121,6 +121,8 @@ export interface UiNotes {
   items: [label: string, item: Item][];
   /** Requests the script still waits on; they are made again. */
   unanswered: { run: string; id: number; cmd: UiCommand }[];
+  /** Runs started on another device that someone at this computer has used since. */
+  backHere?: string[];
 }
 
 export interface UiDeps {
@@ -199,6 +201,7 @@ export class Ui {
     return {
       items: [...this.items].filter(([, i]) => i.opening && runs.has(i.run)),
       unanswered: [...this.unanswered].filter((u) => runs.has(u.run)),
+      backHere: [...this.backHere].filter((run) => runs.has(run)),
     };
   }
 
@@ -212,6 +215,7 @@ export class Ui {
 
   /** Carries on with what scripts have open, opening again what the update closed. */
   adopt(notes: UiNotes) {
+    for (const run of notes.backHere ?? []) this.backHere.add(run);
     const unanswered = new Set(notes.unanswered);
     for (const [label, item] of notes.items) {
       this.items.set(label, item);
@@ -403,7 +407,7 @@ export class Ui {
     // The shell ends what a run opened along with it; a shared window can outlive its run.
     const base = { label, run: shared ? label : run, widget, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
     const name = `the window “${base.options.title}”`;
-    const item: Item = { run, id: cmd.id, kind: "window", state: init.state, name, title: base.options.title, hidden: options.visible === false, away: options.visible !== false && this.isAway(run), shared };
+    const item: Item = { run, id: cmd.id, kind: "window", state: init.state, name, title: base.options.title, hidden: options.visible === false, away: this.isAway(run), shared };
     this.items.set(label, item);
     try {
       let opening: WindowOpening;
@@ -462,10 +466,11 @@ export class Ui {
     const wanted = opening.options.visible !== false;
     const away = this.isAway(next.run);
     // Started by itself, it doesn't come forward, nor back if the person closed it to the background.
-    const forward = wanted && !opening.widget.quiet && !away;
+    const { quiet } = opening.widget;
+    const forward = wanted && !quiet && !away;
     const hidden = forward || (away && wanted) ? false : options.visible === undefined ? !!had.hidden : !wanted;
     if (away && wanted) delete options.visible;
-    this.items.set(label, { ...next, hidden, away: !forward && !hidden && !!(had.away || had.hidden), opening: { ...opening, label, run: label } });
+    this.items.set(label, { ...next, hidden, away: away ? !!(had.away || had.hidden) : quiet && !!had.away, opening: { ...opening, label, run: label } });
     for (const call of had.calls ?? []) this.answerCall(label, call, { error: "The script was started again." });
     if (Object.keys(options).length) send({ op: "window.set", label, options });
     this.toViews(label, { kind: "state", state: next.state });
@@ -629,7 +634,7 @@ export class Ui {
 
   /** A run's windows, as the app lists them. */
   windows(run: string): RunWindow[] {
-    return [...this.items].filter(([, i]) => i.run === run && i.kind === "window").map(([label, i]) => ({ label, title: i.title ?? "Window", ...(i.hidden && { hidden: true }), ...(i.away && { away: true }), ...(i.opening?.op === "window.open" && i.opening.url && { url: i.opening.url }) }));
+    return [...this.items].filter(([, i]) => i.run === run && i.opening?.op === "window.open").map(([label, i]) => ({ label, title: i.title ?? "Window", ...(i.hidden && { hidden: true }), ...(i.away && { away: true }), ...(i.opening?.op === "window.open" && i.opening.url && { url: i.opening.url }) }));
   }
 
   /** The person picked a script's window in the app: bring it forward (shown if it was hidden). */
