@@ -10,7 +10,8 @@ import { Panel, type Opening } from "./Panel";
 import { agentOf, isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
-import { Assistant, CHAT } from "./Assistant";
+import { AskButton, CHAT, Chat, conversationOf, workingChat } from "./Assistant";
+import { Side, focusPrompt } from "./Side";
 import { Logo } from "./Logo";
 import { savedPick } from "./AgentPicker";
 import { setHueIds } from "./icons";
@@ -136,9 +137,10 @@ export function App() {
   useEffect(() => store.set("selected", selected), [selected]);
 
   const script = state?.scripts.find((s) => s.id === selected) ?? null;
-  // The assistant's conversation (null: a new one), and whether it is open.
+  // The chat's conversation (null: a new one), and whether the right side shows it (over the open script, if any).
   const [chat, setChatRaw] = useState<string | null>(() => store.get("chat", null));
   const [chatOpen, setChatOpen] = useState(false);
+  const [draft, setDraft] = useState("");
   const setChat = (c: string | null) => {
     setChatRaw(c);
     store.set("chat", c);
@@ -216,25 +218,22 @@ export function App() {
 
   // Opening or closing a panel changes how many columns fit. Where the browser can, the
   // cards glide to their new places, and the chosen card is brought back into view.
-  const glide = (update: () => void, focusId?: string | null) => {
+  const glide = (update: () => void, after?: () => void) => {
     const vt = (document as any).startViewTransition as undefined | ((cb: () => void) => unknown);
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    // Once the new layout is in place, the chosen card is scrolled back into view.
-    const reveal = () =>
-      focusId &&
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>(`.home [data-tile][data-id="${CSS.escape(focusId)}"]`)?.scrollIntoView({ block: "nearest" }),
-      );
     if (vt && !reduce) {
       // A transition that gets skipped (another one started) is fine: the update still happens.
       const t = vt.call(document, () => flushSync(update)) as { ready?: Promise<void>; finished?: Promise<void>; updateCallbackDone?: Promise<void> };
       for (const p of [t?.ready, t?.finished]) p?.catch(() => {});
-      (t?.updateCallbackDone ?? Promise.resolve()).then(reveal, reveal);
+      (t?.updateCallbackDone ?? Promise.resolve()).then(after, after);
     } else {
-      update();
-      reveal();
+      flushSync(update);
+      after?.();
     }
   };
+  /** Scrolls a script's card back into view once the new layout is in place. */
+  const reveal = (id: string | null) =>
+    id && requestAnimationFrame(() => document.querySelector<HTMLElement>(`.home [data-tile][data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" }));
   // Whether the last input was a key press: focus goes back to a card only for keyboard users.
   const viaKeyboard = useRef(false);
   const openedByKeyboard = useRef(false);
@@ -250,22 +249,33 @@ export function App() {
   }, []);
   // The animated close applies a frame later; a second Escape meanwhile must not close again.
   const closing = useRef(false);
+  const sideOpen = !!script || chatOpen;
   const open = (id: string, at: Omit<Opening, "key"> = {}) => {
     closing.current = false;
     openedByKeyboard.current = viaKeyboard.current;
     if (id === CHAT) {
       const asking = at.run ? runs[at.run] : undefined;
-      if (asking) setChat(String(asking.params.conversation ?? asking.id));
-      setSelected(null);
-      setChatOpen(true);
-      return;
+      return openChat(asking && conversationOf(asking));
     }
     const change = () => {
       setSelected(id);
+      setChatOpen(false);
       setOpening((o) => ({ ...at, key: o.key + 1 }));
     };
-    if (selected) change();
-    else glide(change, id);
+    if (sideOpen) change();
+    else glide(change, () => reveal(id));
+  };
+  /** Shows the chat on the right: a given conversation, else the one at work, else the last. The open script stays a click away. */
+  const openChat = (conversation?: string) => {
+    closing.current = false;
+    openedByKeyboard.current = viaKeyboard.current;
+    const working = workingChat(runs);
+    const show = conversation ?? (working && conversationOf(working));
+    if (show) setChat(show);
+    if (sideOpen) {
+      flushSync(() => setChatOpen(true));
+      focusPrompt();
+    } else glide(() => setChatOpen(true), focusPrompt);
   };
   const close = () => {
     if (closing.current) return;
@@ -273,11 +283,12 @@ export function App() {
     const was = selected;
     glide(() => {
       setSelected(null);
+      setChatOpen(false);
       closing.current = false;
-    }, was);
-    // Keyboard users go back to the card the panel came from.
+    }, () => reveal(was));
+    // Keyboard users go back to the card the panel came from, or to Ask AI.
     if (openedByKeyboard.current)
-      requestAnimationFrame(() => ((was && document.querySelector<HTMLElement>(`[data-tile][data-id="${CSS.escape(was)}"]`)) || search.current)?.focus({ preventScroll: true }));
+      requestAnimationFrame(() => (document.querySelector<HTMLElement>(was ? `[data-tile][data-id="${CSS.escape(was)}"]` : ".ai-btn") || search.current)?.focus({ preventScroll: true }));
   };
 
   // Run from the catalog with the form's last values; a missing value opens the form instead.
@@ -309,8 +320,7 @@ export function App() {
         search.current?.select();
       } else if (e.key === "Escape") {
         if (typing && t !== search.current && !t.closest(".prompt")) t.blur();
-        else if (selected && !closing.current) close();
-        else if (chatOpen) setChatOpen(false);
+        else if (sideOpen && !closing.current) close();
         else if (query) {
           setQuery("");
           search.current?.focus();
@@ -364,11 +374,11 @@ export function App() {
   if (!state || !api) return <div className="center muted">Starting Yenae Script…</div>;
 
   // The script whose panel is open keeps its row (marked as open) so nothing jumps.
-  // A script waiting for an answer says so on its own card, first in the list; the assistant only when open and in view.
-  const alerts = attention.needs.filter((n) => !dismissed.has(n.run) && (n.kind === "failed" || (n.id === CHAT && (!chatOpen || !!script))));
+  // A script waiting for an answer says so on its own card, first in the list; the chat only when open.
+  const alerts = attention.needs.filter((n) => !dismissed.has(n.run) && (n.kind === "failed" || (n.id === CHAT && !chatOpen)));
 
   return (
-    <div className={`app ${script ? "has-panel" : ""}`}>
+    <div className={`app ${sideOpen ? "has-panel" : ""}`}>
       <div className="catalog">
         {(
           <div className={`bar ${scrolled ? "scrolled" : ""}`}>
@@ -440,9 +450,7 @@ export function App() {
                   onClick={async () => {
                     try {
                       const r = await api.updateScripts(savedPick(state.harnesses)!);
-                      setSelected(null);
-                      setChat(r.conversation);
-                      setChatOpen(true);
+                      openChat(r.conversation);
                     } catch (e: any) {
                       setError(e.message);
                     }
@@ -534,25 +542,56 @@ export function App() {
             }}
           />
         </main>
-        {/* With a script open its own prompt is in the panel: one place to ask at a time. */}
-        <div className={`assistant-slot ${chatOpen ? "" : "closed"}`} hidden={!!script}>
-          <Assistant api={api} state={state} runs={runs} setRuns={setRuns} conversation={chat} onConversation={setChat} open={chatOpen} onOpen={setChatOpen} />
-        </div>
+        {!sideOpen && savedPick(state.harnesses) && <AskButton runs={runs} onOpen={() => openChat()} />}
       </div>
 
-      {script && (
-        <Panel
-          key={script.id}
+      {sideOpen && (
+        <Side
           api={api}
-          script={script}
           state={state}
           runs={runs}
-          setRuns={setRuns}
-          opening={opening}
-          onClose={close}
-          onEdit={(text) => setEditing({ id: script.id, text })}
-          onDelete={() => setDeleting(script.id)}
-        />
+          script={script}
+          about={chatOpen ? "all" : "script"}
+          onAbout={(about) => (about === "all" ? openChat() : setChatOpen(false))}
+          conversation={chat}
+          onConversation={setChat}
+          draft={draft}
+          onDraft={setDraft}
+          onAsked={() => script && open(script.id, { tab: "changes" })}
+        >
+          {chatOpen && (
+            <Chat
+              api={api}
+              runs={runs}
+              setRuns={setRuns}
+              conversation={chat}
+              onNew={() => {
+                setChat(null);
+                focusPrompt();
+              }}
+              onIdea={(text) => {
+                setDraft(text);
+                focusPrompt();
+              }}
+              onClose={close}
+            />
+          )}
+          {script && (
+            <Panel
+              key={script.id}
+              api={api}
+              script={script}
+              state={state}
+              runs={runs}
+              setRuns={setRuns}
+              opening={opening}
+              hidden={chatOpen}
+              onClose={close}
+              onEdit={(text) => setEditing({ id: script.id, text })}
+              onDelete={() => setDeleting(script.id)}
+            />
+          )}
+        </Side>
       )}
 
       {(undo || error) && (
