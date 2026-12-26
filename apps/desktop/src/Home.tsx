@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, MessageCircleQuestion, Pencil, Play, Settings2, Square, Trash2 } from "lucide-react";
-import { isRemote, type Api, type ParamSpec, type RunDetail, type RunSummary, type Script, type State } from "./api";
+import { isRemote, type Api, type ParamSpec, type RunDetail, type RunSummary, type Script, type ScriptWindow, type State } from "./api";
 import { Glyph, hueOf } from "./icons";
 import { Menu, type MenuEntry } from "./Menu";
 import { fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
@@ -42,6 +42,7 @@ export function Home({
   onEdit,
   onDelete,
   onError,
+  onWindow,
   query,
   onClearSearch,
 }: {
@@ -54,6 +55,8 @@ export function Home({
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
   onError: (e: Error) => void;
+  /** Shows one of a script's windows. */
+  onWindow: (w: ScriptWindow) => void;
   query: string;
   onClearSearch: () => void;
 }) {
@@ -174,11 +177,11 @@ export function Home({
             />
           </div>
         </div>
-        {!!live?.windows?.length && !isRemote() && (
+        {!!live?.windows?.length && (
           <ul className="card-windows" aria-label={`Windows of ${s.name}`}>
             {live.windows.map((w) => (
               <li key={w.label}>
-                <WindowButton window={w} onShow={() => api.showWindow(w.label).catch(onError)} />
+                <WindowButton window={w} onShow={() => onWindow(w)} />
               </li>
             ))}
           </ul>
@@ -308,12 +311,17 @@ function useOnNow(state: State, runs: Record<string, RunDetail>) {
 }
 
 /** One of a script's windows: click to bring it to the front (or back, if it was hidden). */
-export function WindowButton({ window: w, onShow }: { window: { title: string; hidden?: boolean }; onShow: () => void }) {
+export function WindowButton({ window: w, onShow }: { window: ScriptWindow; onShow: () => void }) {
+  const remote = isRemote();
+  // An address on the computer itself leads nowhere from here.
+  const there = remote && !!w.url && /^https?:\/\/(localhost|127\.|\[::1\])/i.test(w.url);
+  const note = there ? "On your computer" : w.hidden ? "Hidden" : w.away && !remote ? "On another device" : null;
+  const does = remote ? "Open it here" : w.hidden ? "Hidden, still running. Click to show it." : w.away ? "Started on another device. Click to show it here." : "Bring it to the front";
   return (
-    <button className="win-btn" title={w.hidden ? "Hidden, still running. Click to show it." : "Bring it to the front"} onClick={onShow}>
+    <button className="win-btn" title={there ? "This one only opens on your computer." : does} disabled={there} onClick={onShow}>
       <AppWindow size={15} aria-hidden />
       <span className="win-title">{w.title}</span>
-      {w.hidden && <span className="win-hidden">Hidden</span>}
+      {note && <span className="win-hidden">{note}</span>}
       <ArrowUpRight size={15} className="win-go" aria-hidden />
     </button>
   );

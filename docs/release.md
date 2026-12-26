@@ -42,6 +42,8 @@ If a new version's engine or window doesn't start, the app goes back to the vers
 
 A full update closes the app for a moment, so a change to the shell should be worth it. The `ci` check warns on a pull request that makes the next release a full one. Dependabot opens only security updates for the shell; when a change needs the installer anyway, run `cargo update` in `apps/desktop/src-tauri` and bring the routine ones along.
 
+Waiting for the next full update: the shell still says "Widgets" where the app now says "Windows" (the Linux tray menu in `lib.rs`, "Move to the widgets panel" and the panel's title in `widgets.rs`).
+
 ### The remote-access helper
 
 It isn't in the app: the engine downloads it from the release `remote-<id>` when someone turns remote access on. `packages/engine/src/remote-helper.json` holds the id and fingerprints, and the release workflow makes that release when it isn't there yet. After changing anything in `remote/`, run `bun scripts/remote-helper.ts out` and commit the JSON; the `remote` check fails otherwise. Don't delete old `remote-` releases: installed apps still point at them.
