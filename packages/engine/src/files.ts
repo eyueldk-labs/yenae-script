@@ -1,5 +1,5 @@
-import { readFileSync, readdirSync, statSync, writeFileSync, openSync, readSync, closeSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { readFileSync, readdirSync, renameSync, rmdirSync, statSync, writeFileSync, mkdirSync, openSync, readSync, closeSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { toPosix } from "./paths";
 
 /** Folders and files a person never needs to see in a package: installs, builds, lockfiles, dotfiles. */
@@ -74,4 +74,51 @@ export function writePackageFile(dir: string, rel: string, text: string) {
   const abs = insidePackage(dir, rel);
   if (!statSync(abs).isFile()) throw new Error(`Not a file: ${rel}`);
   writeFileSync(abs, text);
+}
+
+/** How long a move waits for what holds a file: a script that was just stopped, or a virus scan. */
+const MOVE_TIMEOUT = 5000;
+
+const isBusy = (e: unknown) => ["EBUSY", "EPERM", "EACCES"].includes((e as NodeJS.ErrnoException).code ?? "");
+
+/** Moves a file or folder, also a folder that a running program was started in (see moveContents). */
+export async function move(from: string, to: string) {
+  for (const end = Date.now() + MOVE_TIMEOUT; ; await Bun.sleep(200)) {
+    try {
+      return renameSync(from, to);
+    } catch (e) {
+      if (!isBusy(e)) throw e;
+    }
+    try {
+      if (statSync(from).isDirectory()) return moveContents(from, to);
+    } catch (e) {
+      if (!isBusy(e)) throw e;
+    }
+    if (Date.now() > end) throw new Error(`Another program is using "${basename(from)}". Close it, then try again.`);
+  }
+}
+
+/**
+ * Windows doesn't move a folder that a running program was started in, but does move what is
+ * in it. The empty folder may have to stay until that program ends. All of it moves, or none.
+ */
+function moveContents(from: string, to: string) {
+  mkdirSync(to, { recursive: true });
+  const moved: string[] = [];
+  try {
+    for (const name of readdirSync(from)) {
+      renameSync(join(from, name), join(to, name));
+      moved.push(name);
+    }
+  } catch (e) {
+    for (const name of moved) renameSync(join(to, name), join(from, name));
+    throw e;
+  }
+  removeIfEmpty(from);
+}
+
+export function removeIfEmpty(dir: string) {
+  try {
+    rmdirSync(dir);
+  } catch {} // Not there, not empty, or still in use.
 }

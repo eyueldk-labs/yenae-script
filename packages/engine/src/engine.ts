@@ -15,7 +15,7 @@ import { AGENTS, type AgentPick, agentCommand, agentModels, detectAgents } from 
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
 import { insideWorkspace, toPosix } from "./paths";
 import { newRunId } from "./ids";
-import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
+import { listPackageFiles, move, readPackageFile, removeIfEmpty, writePackageFile } from "./files";
 import type { RunSource, RunSummary } from "./db";
 
 export interface Settings {
@@ -40,6 +40,21 @@ export interface Preset {
   name: string;
   values: Record<string, unknown>;
 }
+
+/** What a deleted script had, kept beside its files in the trash (meta.json). */
+interface Deleted {
+  script: string;
+  project: string;
+  /** One of several in its package: its file, and the line that exported it. */
+  removed: { file: string; line: string } | null;
+  schedule: ScheduleRow | null;
+  startup?: Record<string, unknown> | null;
+  alwaysOn?: Record<string, unknown> | null;
+  presets?: Preset[];
+}
+
+/** How long a stopped script gets to end before its files are moved anyway. */
+const STOP_TIMEOUT = 5000;
 
 export class Engine {
   store: Store;
@@ -521,22 +536,20 @@ export class Engine {
   }
 
   /**
-   * Deletes a script: anything it has running stops, its schedule is turned off, and the
-   * file moves to `.yenae/trash/` (with its schedule) so it can be
-   * put back. Returns the id to restore it with.
-   */
-  /**
-   * Deletes a script into the trash. Alone in its package: the whole package goes. One of
-   * several: its file goes and the line exporting it is taken out of the entry.
+   * Deletes a script: anything it has running stops, its schedule is turned off, and it moves
+   * to `.yenae/trash/` with its settings, so it can be put back. Alone in its package: the whole
+   * package goes. One of several: its file goes and the line exporting it is taken out of the
+   * entry. Returns the id to restore it with. If it can't be moved, nothing changes.
    */
   async deleteScript(scriptId: string) {
     const script = this.script(scriptId);
     const project = this.projects.find((p) => p.id === script.project)!;
     const alone = this.scripts.filter((s) => s.project === script.project).length === 1;
-    let removed: { file: string; line: string } | null = null;
+    let removed: Deleted["removed"] = null;
+    let entry = "";
     if (!alone) {
       if (script.file === script.path) throw new Error("This script is written in its package's main file, next to others. Ask your agent to remove it.");
-      const entry = readFileSync(script.path, "utf8");
+      entry = readFileSync(script.path, "utf8");
       const mod = toPosix(relative(dirname(script.path), script.file)).replace(/\.[mc]?[tj]sx?$/, "");
       const lines = entry.split("\n");
       const at = lines.findIndex((l) => /^\s*export\b/.test(l) && new RegExp(`["']\\.?\\.?/?${mod.replace(/^\.\//, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\.[mc]?[tj]sx?)?["']`).test(l));
@@ -547,7 +560,9 @@ export class Engine {
     }
     const alwaysOn = this.readAlwaysOn()[scriptId] ?? null;
     if (alwaysOn) this.setAlwaysOn(scriptId, false);
-    for (const r of this.runs.live.values()) if (r.script === scriptId) this.runs.stop(r.id);
+    const running = [...this.runs.live.values()].filter((r) => r.script === scriptId);
+    const ended = Promise.all(running.map((r) => this.runs.whenDone(r.id)));
+    for (const r of running) this.runs.stop(r.id);
     const schedule = this.store.schedules().find((x) => x.script === scriptId) ?? null;
     if (schedule?.enabled) this.scheduler.set(scriptId, schedule.every, schedule.params, false);
     const startup = this.readStartup().scripts[scriptId] ?? null;
@@ -557,9 +572,19 @@ export class Engine {
     const trashId = String(Date.now());
     const dir = join(this.trashDir, trashId);
     mkdirSync(join(dir, "files"), { recursive: true });
-    if (alone) renameSync(project.dir, join(dir, "files", "package"));
-    else renameSync(script.file, join(dir, "files", "script"));
-    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, alwaysOn, presets }, null, 2));
+    const deleted: Deleted = { script: scriptId, project: project.id, removed, schedule, startup, alwaysOn, presets };
+    writeFileSync(join(dir, "meta.json"), JSON.stringify(deleted, null, 2));
+    await Promise.race([ended, Bun.sleep(STOP_TIMEOUT)]);
+    try {
+      if (alone) await move(project.dir, join(dir, "files", "package"));
+      else await move(script.file, join(dir, "files", "script"));
+    } catch (e) {
+      if (!alone) writeFileSync(script.path, entry);
+      rmSync(dir, { recursive: true, force: true });
+      await this.rescan();
+      this.putSettingsBack(deleted);
+      throw e;
+    }
     await this.rescan();
     return trashId;
   }
@@ -568,44 +593,47 @@ export class Engine {
   async restoreScript(trashId: string) {
     if (!/^\d+$/.test(trashId)) throw new Error("Nothing to restore.");
     const dir = join(this.trashDir, trashId);
-    const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as {
-      script: string;
-      project: string;
-      removed: { file: string; line: string } | null;
-      schedule: ScheduleRow | null;
-      startup?: Record<string, unknown> | null;
-      alwaysOn?: Record<string, unknown> | null;
-      presets?: Preset[];
-    };
+    const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as Deleted;
     const pkgDir = insideWorkspace(this.settings.workspace, meta.project);
     if (!meta.removed) {
-      if (existsSync(pkgDir)) throw new Error("A package with that name exists again, so it can't be put back.");
-      renameSync(join(dir, "files", "package"), pkgDir);
+      removeIfEmpty(pkgDir);
+      if (existsSync(pkgDir) && readdirSync(pkgDir).length) throw new Error("A package with that name exists again, so it can't be put back.");
+      await move(join(dir, "files", "package"), pkgDir);
     } else {
       const target = join(pkgDir, meta.removed.file);
       if (existsSync(target)) throw new Error("A file with that name exists again, so it can't be put back.");
       mkdirSync(dirname(target), { recursive: true });
-      renameSync(join(dir, "files", "script"), target);
+      await move(join(dir, "files", "script"), target);
       const entry = this.projects.find((p) => p.id === meta.project)?.entry;
       if (entry) writeFileSync(entry, readFileSync(entry, "utf8").replace(/\n*$/, "\n") + meta.removed.line + "\n");
     }
     rmSync(dir, { recursive: true, force: true });
     await this.rescan();
+    this.putSettingsBack(meta);
+    return meta.script;
+  }
+
+  private putSettingsBack(meta: Deleted) {
     if (meta.schedule?.enabled) this.scheduler.set(meta.script, meta.schedule.every, meta.schedule.params, true);
     if (meta.startup) this.setStartup(meta.script, true, meta.startup);
     if (meta.alwaysOn) this.setAlwaysOn(meta.script, true, meta.alwaysOn);
     if (meta.presets?.length) this.setPresets(meta.script, meta.presets);
-    return meta.script;
   }
 
   /** Deleted scripts are kept for 30 days. */
   private emptyOldTrash() {
-    try {
-      for (const name of readdirSync(this.trashDir)) {
-        const p = join(this.trashDir, name);
+    if (!existsSync(this.trashDir)) return;
+    for (const name of readdirSync(this.trashDir)) {
+      const p = join(this.trashDir, name);
+      try {
+        const { project, removed } = JSON.parse(readFileSync(join(p, "meta.json"), "utf8")) as Deleted;
+        // Left behind if a program still used it when the package was deleted.
+        if (!removed) removeIfEmpty(insideWorkspace(this.settings.workspace, project));
+      } catch {} // A delete that failed halfway: no meta.json.
+      try {
         if (Date.now() - statSync(p).mtimeMs > 30 * 86_400_000) rmSync(p, { recursive: true, force: true });
-      }
-    } catch {}
+      } catch {}
+    }
   }
 
   private lastRun(id: string | null) {
