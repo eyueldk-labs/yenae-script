@@ -45,6 +45,7 @@ export function serve(engine: Engine) {
     hostname: "127.0.0.1",
     port: engine.settings.port,
     idleTimeout: 255, // MCP run_script can wait a while
+    development: false,
     async fetch(req, server) {
       const url = new URL(req.url);
       const origin = req.headers.get("origin");

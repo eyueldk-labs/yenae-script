@@ -11,7 +11,6 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import type { Engine } from "./engine";
@@ -39,9 +38,19 @@ export interface RemoteDevice {
 }
 
 const INVITE_MS = 10 * 60_000;
+/** The helper is about 23 MB unpacked; a download that unpacks to more isn't it. */
+const MAX_HELPER = 100 * 1024 * 1024;
 const TAILSCALE = "https://login.tailscale.com/";
 
 const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
+
+const unpack = (packed: ArrayBuffer) => {
+  try {
+    return gunzipSync(packed, { maxOutputLength: MAX_HELPER });
+  } catch {
+    return null;
+  }
+};
 
 export class Remote {
   private status: RemoteStatus = { step: "off" };
@@ -138,8 +147,8 @@ export class Remote {
       this.gate.key = key;
       const network = join(this.dir, "network");
       mkdirSync(network, { recursive: true, mode: 0o700 });
-      const name = `yenae-${hostname().toLowerCase().replace(/\..*$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "pc"}`.slice(0, 60);
-      const proc = Bun.spawn([...cmd, "--dir", network, "--to", `127.0.0.1:${this.gate.port}`, "--name", name], {
+      // Certificates are listed publicly with their address, so the computer's own name stays out of it.
+      const proc = Bun.spawn([...cmd, "--dir", network, "--to", `127.0.0.1:${this.gate.port}`, "--name", "yenae"], {
         stdin: "pipe",
         stdout: "pipe",
         stderr: "ignore",
@@ -201,10 +210,11 @@ export class Remote {
     if (existsSync(path) && intact(await Bun.file(path).bytes())) return [path];
 
     this.status = { step: "getting" };
-    const res = await fetch(`https://github.com/eyueldk-labs/yenae-script/releases/download/remote-${helper.id}/${file.name}`).catch(() => null);
-    if (!res?.ok) throw new Error("Couldn't download what remote access needs. Are you online? Trying again soon.");
-    const data = gunzipSync(await res.arrayBuffer());
-    if (!intact(data)) throw new Error("The download was damaged. Trying again soon.");
+    const res = await fetch(`https://github.com/eyueldk-labs/yenae-script/releases/download/remote-${helper.id}/${file.name}`, { signal: AbortSignal.timeout(15 * 60_000) }).catch(() => null);
+    const packed = res?.ok ? await res.arrayBuffer().catch(() => null) : null;
+    if (!packed) throw new Error("Couldn't download what remote access needs. Are you online? Trying again soon.");
+    const data = unpack(packed);
+    if (!data || !intact(data)) throw new Error("The download was damaged. Trying again soon.");
     if (!current()) return [path];
     mkdirSync(this.dir, { recursive: true });
     for (const f of readdirSync(this.dir)) if (f.startsWith("yenae-remote-")) rmSync(join(this.dir, f), { force: true });
@@ -231,6 +241,10 @@ export class Remote {
     return { url: `${this.address}/#add=${code}`, until: this.invited.until };
   }
 
+  cancelInvite() {
+    this.invited = null;
+  }
+
   /** Uses up the invite; returns the new device's key, or null if the code isn't good (any more). */
   accept(code: string, name: string): { id: string; key: string } | null {
     if (!this.invited || Date.now() > this.invited.until || hash(code) !== this.invited.hash) return null;
@@ -252,6 +266,8 @@ export class Remote {
   }
 
   remove(id: string) {
+    // It may have seen the invite that is still open.
+    this.cancelInvite();
     this.engine.store.removeDevice(id);
     this.gate?.disconnect(id);
   }

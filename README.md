@@ -50,7 +50,7 @@ A file without `defineScript` runs top to bottom with no form. The app groups sc
 Settings → **Use it on your other devices** opens the app on your phone or another computer. Turn it on, sign in to Tailscale once on the page that opens, then scan the code under **Add a device**. The other device needs the Tailscale app, signed in to the same account.
 
 - **Two locks.** The app is reachable only inside your own Tailscale network, on https, never from the open internet. Each device also needs its own key, which it gets from a one-time code made on this computer and which you can take back.
-- **What a device can do:** run, schedule, write and change scripts. This computer's settings, AI apps' keys and remote access itself stay on the computer. Scripts' windows open on the computer only.
+- **What a device can do:** run, schedule, write and change scripts. The app doesn't offer it this computer's settings, AI apps' keys or remote access itself. But scripts can do anything on this computer, so trust an added device like someone sitting at it. Removing one ends its access at once; scripts and schedules it changed stay as they are, so check those if a device was stolen. Scripts' windows open on the computer only.
 - **How it works:** the engine downloads a helper program (`remote/`, about 9 MB, built on Tailscale's `tsnet`) the first time and checks it against the fingerprint it was built with. The helper joins your network and passes requests to `packages/engine/src/gate.ts` on `127.0.0.1`.
 
 ## Layout

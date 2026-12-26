@@ -118,7 +118,13 @@ export function RemoteAccess({ api, onAutostart }: { api: Api; onAutostart: () =
 
       {status.step === "on" &&
         (invite ? (
-          <Invite url={invite.url} onClose={() => setInvite(null)} />
+          <Invite url={invite.url} onCancel={() =>
+              act(async () => {
+                const next = await api.cancelInvite();
+                setInvite(null);
+                return next;
+              })
+            } />
         ) : (
           <div className="row wrap remote-actions">
             <button
@@ -143,7 +149,7 @@ export function RemoteAccess({ api, onAutostart }: { api: Api; onAutostart: () =
   );
 }
 
-function Invite({ url, onClose }: { url: string; onClose: () => void }) {
+function Invite({ url, onCancel }: { url: string; onCancel: () => void }) {
   const [copied, setCopied] = useState(false);
   const qr = useMemo(() => encode(url, { border: 2 }), [url]);
   return (
@@ -157,13 +163,13 @@ function Invite({ url, onClose }: { url: string; onClose: () => void }) {
           <li>On the other device, install the Tailscale app and sign in with the same account.</li>
           <li>Scan this code with its camera, or open the link there.</li>
         </ol>
-        <div className="hint">It adds one device and works for 10 minutes. An added device can run and change your scripts.</div>
+        <div className="hint">It adds one device and works for 10 minutes. An added device can run and change your scripts, so add only your own.</div>
         <div className="row wrap">
           <button type="button" className="small-btn" onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>
             {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
             {copied ? "Copied" : "Copy link"}
           </button>
-          <button type="button" className="ghost small-btn" onClick={onClose}>
+          <button type="button" className="ghost small-btn" onClick={onCancel}>
             Cancel
           </button>
         </div>

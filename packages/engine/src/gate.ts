@@ -40,6 +40,9 @@ const ALLOWED: Record<string, "GET" | "POST" | "GET POST"> = {
 
 const COOKIE = "__Host-yenae";
 const COOKIE_RULES = "Path=/; Secure; HttpOnly; SameSite=Strict";
+/** An invite's code with room to spare: anyone in the network may send one, so nothing bigger is read. */
+const MAX_ADD = 1000;
+const MAX_BODY = 20 * 1024 * 1024;
 /** The longest browsers keep a cookie; it is renewed at every visit. */
 const YEAR = 400 * 86_400;
 
@@ -71,6 +74,16 @@ export function deviceName(agent: string) {
   const os = /iPhone/.test(agent) ? "iPhone" : /iPad/.test(agent) ? "iPad" : /Android/.test(agent) ? "Android" : /Windows/.test(agent) ? "Windows" : /Mac OS X/.test(agent) ? "Mac" : /CrOS/.test(agent) ? "Chromebook" : /Linux/.test(agent) ? "Linux" : "Device";
   const browser = /Edg/.test(agent) ? "Edge" : /Firefox|FxiOS/.test(agent) ? "Firefox" : /Chrome|CriOS/.test(agent) ? "Chrome" : /Safari/.test(agent) ? "Safari" : "";
   return browser ? `${os}, ${browser}` : os;
+}
+
+/** The address's path as text, or null if it isn't one (`%ff`, a zero byte). */
+function decodedPath(url: URL) {
+  try {
+    const path = decodeURIComponent(url.pathname);
+    return path.includes("\0") ? null : path;
+  } catch {
+    return null;
+  }
 }
 
 export function serveGate(engine: Engine, remote: Remote): Gate {
@@ -112,12 +125,17 @@ export function serveGate(engine: Engine, remote: Remote): Gate {
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 255,
+    maxRequestBodySize: MAX_BODY,
+    // Bun's own error page shows code and folder names.
+    development: false,
+    error: () => json({ error: "Something went wrong." }, 500),
     async fetch(req, server) {
       const address = remote.address;
       if (!gate.key || req.headers.get("x-yenae-key") !== gate.key) return new Response("Forbidden", { status: 403 });
       if (!address || `https://${req.headers.get("host")}` !== address) return new Response("Forbidden", { status: 403 });
       const url = new URL(req.url);
-      const path = decodeURIComponent(url.pathname);
+      const path = decodedPath(url);
+      if (path === null) return json({ error: "Bad address" }, 400);
       const live = path === "/ws";
       if (!live && !path.startsWith("/api/") && !path.startsWith("/remote/")) return req.method === "GET" ? page(path) : new Response(null, { status: 405 });
 
@@ -125,6 +143,7 @@ export function serveGate(engine: Engine, remote: Remote): Gate {
       if ((live || req.method !== "GET") && req.headers.get("origin") !== address) return json({ error: "Forbidden" }, 403);
 
       if (path === "/remote/add" && req.method === "POST") {
+        if (!(Number(req.headers.get("content-length") ?? Infinity) <= MAX_ADD)) return json({ error: "That isn't a code." }, 413);
         const { code } = (await req.json().catch(() => ({}))) as { code?: unknown };
         const added = remote.accept(String(code ?? ""), deviceName(req.headers.get("user-agent") ?? ""));
         if (!added) return json({ error: "This code has been used or has run out. Make a new one on your computer." }, 403);
@@ -142,7 +161,10 @@ export function serveGate(engine: Engine, remote: Remote): Gate {
       if (!ALLOWED[url.pathname]?.split(" ").includes(req.method)) return json({ error: "That can only be done on the computer itself." }, 403);
       const renew: Record<string, string> = path === "/api/state" ? { "set-cookie": `${COOKIE}=${key}; ${COOKIE_RULES}; Max-Age=${YEAR}` } : {};
       try {
-        return json(await callApi(engine, await apiRequest(req, url)), 200, renew);
+        const request = await apiRequest(req, url);
+        // The body can take minutes to arrive, and the device may have been removed meanwhile.
+        if (!remote.deviceOf(key)) return json({ error: "This device isn't added." }, 401);
+        return json(await callApi(engine, request), 200, renew);
       } catch (e: any) {
         return json({ error: e?.message ?? String(e) }, e instanceof NotFound ? 404 : 400);
       }

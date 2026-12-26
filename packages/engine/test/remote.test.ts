@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/engine";
@@ -129,9 +130,44 @@ test("an invite adds one device, once, which can then run scripts and follow the
 
 test("another device can't touch this computer's own settings", async () => {
   const cookie = await addDevice();
-  for (const path of ["/api/remote", "/api/remote/invite", "/api/remote/sign-out", "/api/settings", "/api/ai/connect", "/api/handover", "/api/open", "/api/window/show", "/api/nonsense"])
+  for (const path of ["/api/remote", "/api/remote/invite", "/api/remote/cancel-invite", "/api/remote/sign-out", "/api/settings", "/api/ai/connect", "/api/handover", "/api/open", "/api/window/show", "/api/nonsense"])
     expect([path, (await ask(path, { cookie, body: {} })).status]).toEqual([path, 403]);
   for (const path of ["/api/ai", "/api/remote", "/api/script/delete", "/api/run"]) expect([path, (await ask(path, { cookie })).status]).toEqual([path, 403]);
+});
+
+test("removing a device also stops what it had begun to send, and the open invite", async () => {
+  const cookie = await addDevice();
+  const { url } = await own("/api/remote/invite", {});
+  const before = engine.store.listRuns("p", 50).length;
+  const body = JSON.stringify({ script: "p" });
+  const [host, port] = given.to.split(":");
+  const socket = connect(Number(port), host!);
+  let answer = "";
+  socket.on("data", (d) => (answer += d));
+  const head = ["POST /api/run HTTP/1.1", `Host: ${new URL(ADDRESS).host}`, `X-Yenae-Key: ${given.key}`, `Origin: ${ADDRESS}`, `Cookie: ${cookie}`, `Content-Length: ${body.length}`, "", ""];
+  socket.write(head.join("\r\n") + body.slice(0, 5));
+  await Bun.sleep(200);
+  await own("/api/remote/remove", { device: (await own("/api/remote")).devices.at(-1).id });
+  socket.write(body.slice(5));
+  await until(() => answer);
+  socket.destroy();
+  expect(answer).toStartWith("HTTP/1.1 401");
+  expect(engine.store.listRuns("p", 50).length).toBe(before);
+  expect((await ask("/remote/add", { body: { code: url.split("#add=")[1] } })).status).toBe(403);
+});
+
+test("a cancelled invite adds nothing", async () => {
+  const { url } = await own("/api/remote/invite", {});
+  await own("/api/remote/cancel-invite", {});
+  expect((await ask("/remote/add", { body: { code: url.split("#add=")[1] } })).status).toBe(403);
+});
+
+test("a device that wasn't added can't make the gate show its code or read much", async () => {
+  for (const path of ["/%ff", "/x%00"]) {
+    const res = await ask(path);
+    expect([path, res.status, await res.text()]).toEqual([path, 400, '{"error":"Bad address"}']);
+  }
+  expect((await ask("/remote/add", { body: { code: "x".repeat(2000) } })).status).toBe(413);
 });
 
 test("another site in the same browser can't act as the device", async () => {

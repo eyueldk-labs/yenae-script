@@ -39,6 +39,9 @@ export async function callApi(engine: Engine, { method, url, body }: ApiRequest)
         return { ok: true };
       case "/api/remote/invite":
         return engine.remote.invite();
+      case "/api/remote/cancel-invite":
+        engine.remote.cancelInvite();
+        return engine.remote.info();
       case "/api/remote/remove":
         engine.remote.remove(deviceId(body.device));
         return engine.remote.info();

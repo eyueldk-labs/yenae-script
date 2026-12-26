@@ -267,6 +267,7 @@ export class Api {
   openRemotePage = () => this.req("/api/remote/open", {});
   /** An address that adds the device opening it. */
   invite = () => this.req<{ url: string; until: number }>("/api/remote/invite", {});
+  cancelInvite = () => this.req<Remote>("/api/remote/cancel-invite", {});
   removeDevice = (device: string) => this.req<Remote>("/api/remote/remove", { device });
   signOutRemote = () => this.req<Remote>("/api/remote/sign-out", {});
   /** Takes this device off (on another device). */
