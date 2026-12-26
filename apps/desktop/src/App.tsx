@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Eye, MessageCircleQuestion, Plus, RefreshCw, RotateCcw, Search, Settings, Sparkles, Undo2, X } from "lucide-react";
-import { Api, EngineError, NotAdded, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
+import { Api, EngineError, NotAdded, connect, isRemote, isTauri, type EngineStatus, type RunDetail, type RunEvent, type ScriptWindow, type State } from "./api";
 import { missing, startValues } from "./Form";
 import { ConfirmDeleteDialog, NewScriptDialog, RenameDialog, SettingsDialog, modalOpen } from "./Dialogs";
 import { EditScriptDialog } from "./EditScript";
 import { Home, attentionOf, packagesOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
+import { ScriptWindowView, useOpenWindow } from "./ScriptWindow";
 import { agentOf, isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
@@ -113,7 +114,7 @@ export function App() {
             return { ...prev, [m.run.id]: { ...before, ...m.run, events } as RunDetail };
           });
           if (m.run.status === "waiting" && m.run.pendingAsk) setAnnounce(`Waiting for you: ${m.run.pendingAsk.request.message}`);
-        } else if (m.type === "event")
+        } else
           setRuns((prev) => {
             const r = prev[m.runId];
             if (!r) {
@@ -281,6 +282,14 @@ export function App() {
     // Keyboard users go back to the card the panel came from.
     if (openedByKeyboard.current)
       requestAnimationFrame(() => ((was && document.querySelector<HTMLElement>(`[data-tile][data-id="${CSS.escape(was)}"]`)) || search.current)?.focus({ preventScroll: true }));
+  };
+
+  // On another device a script's window shows in this page; on the computer it is a real one.
+  const shown = useOpenWindow(api, runs);
+  const showWindow = (w: ScriptWindow) => {
+    if (!isRemote()) api?.showWindow(w.label).catch((e) => setError(e.message));
+    else if (w.url) window.open(w.url, "_blank", "noopener");
+    else shown.open(w.label);
   };
 
   // Run from the catalog with the form's last values; a missing value opens the form instead.
@@ -543,6 +552,7 @@ export function App() {
             onRenamePackage={(id) => setRenaming({ what: "package", id })}
             onDelete={(id) => setDeleting(id)}
             onError={(e) => setError(e.message)}
+            onWindow={showWindow}
             query={query}
             onClearSearch={() => {
               setQuery("");
@@ -569,8 +579,11 @@ export function App() {
           onEdit={(text) => setEditing({ id: script.id, text })}
           onRename={() => setRenaming({ what: "script", id: script.id })}
           onDelete={() => setDeleting(script.id)}
+          onWindow={showWindow}
         />
       )}
+
+      {shown.label && <ScriptWindowView key={shown.label} api={api} label={shown.label} title={shown.title} online={online} onBack={shown.back} />}
 
       {(undo || error) && (
         <div className="toasts">

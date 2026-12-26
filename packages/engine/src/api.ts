@@ -12,6 +12,8 @@ export interface ApiRequest {
   method: string;
   url: URL;
   body: any;
+  /** It comes from another device. */
+  away?: boolean;
 }
 
 /** Reads a request for the API (an empty body when it has none). */
@@ -20,7 +22,7 @@ export async function apiRequest(req: Request, url: URL): Promise<ApiRequest> {
 }
 
 /** Answers one API request from the app's window, or from another device (gate.ts). Throws a plain error to show. */
-export async function callApi(engine: Engine, { method, url, body }: ApiRequest): Promise<unknown> {
+export async function callApi(engine: Engine, { method, url, body, away }: ApiRequest): Promise<unknown> {
   const path = url.pathname;
   const q = (k: string) => url.searchParams.get(k) ?? undefined;
     switch (path) {
@@ -58,7 +60,7 @@ export async function callApi(engine: Engine, { method, url, body }: ApiRequest)
         return engine.state();
       case "/api/run":
         await engine.scanning;
-        return { id: engine.run(body.script, body.params ?? {}, "manual").id };
+        return { id: engine.run(body.script, body.params ?? {}, "manual", away).id };
       case "/api/runs":
         return engine.store.listRuns(q("script"), Number(q("limit") ?? 50));
       case "/api/run/get": {
@@ -100,7 +102,7 @@ export async function callApi(engine: Engine, { method, url, body }: ApiRequest)
         await engine.scanning;
         return engine.state();
       case "/api/script":
-        return await engine.newScript(body.name, body.description ?? "", body.harness ? parsePick(body.harness) : undefined);
+        return await engine.newScript(String(body.prompt ?? ""), body.harness ? parsePick(body.harness) : undefined);
       case "/api/script/files":
         return engine.packageFiles(q("id") ?? "");
       case "/api/script/file":
