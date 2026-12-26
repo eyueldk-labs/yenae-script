@@ -17,12 +17,16 @@ const open = new Map<string, string>();
 const keys = new Map<string, { label: string; run: string }>();
 function attach(e: Engine) {
   e.ui.attach((m) => {
+    // An engine that handed over is stopped before the next one starts. Here it lives on in the
+    // same process, and would clean up after the scripts it left once their host lets go of it.
+    if (e !== engine) return;
     sent.push(m);
     let error: string | undefined;
     if (m.op === "window.open") open.set(m.label, m.run);
     if (m.op === "window.close") open.delete(m.label);
     if (m.op === "hotkey.open") {
-      if (keys.has(m.keys)) error = `${m.keys} is already in use.`;
+      const mine = m.restore && keys.get(m.keys)?.label === m.label;
+      if (!mine && keys.has(m.keys)) error = `${m.keys} is already in use.`;
       else keys.set(m.keys, m);
     }
     if (m.op === "hotkey.close") for (const [k, h] of keys) if (h.label === m.label) keys.delete(k);
