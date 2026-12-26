@@ -4,6 +4,7 @@ name: remote
 
 on:
   pull_request:
+    types: [opened, reopened, ready_for_review, synchronize] # a draft starts no machine
     paths: ["remote/**", "scripts/remote-*.ts", "packages/engine/src/remote-helper.json", ".github/workflows/remote.yml"]
   push:
     branches: [main]
@@ -12,14 +13,14 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   check:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
     strategy:
       fail-fast: false
       matrix:
@@ -31,11 +32,13 @@ jobs:
     runs-on: ${{ matrix.os }} # free for this public repo, which must never use our own CI server
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: remote/go.mod
           cache-dependency-path: remote/go.sum
