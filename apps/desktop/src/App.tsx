@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Eye, MessageCircleQuestion, Plus, RefreshCw, RotateCcw, Search, Settings, Sparkles, Undo2, X } from "lucide-react";
+import { InstallNote, isInstalled, isIos } from "./Install";
 import { Api, EngineError, NotAdded, connect, isRemote, isTauri, type EngineStatus, type RunDetail, type RunEvent, type ScriptWindow, type State } from "./api";
 import { missing, startValues } from "./Form";
 import { ConfirmDeleteDialog, NewScriptDialog, RenameDialog, SettingsDialog, modalOpen } from "./Dialogs";
@@ -350,7 +351,7 @@ export function App() {
         <p>
           <b>{notAdded.why || "This device isn't added yet."}</b>
         </p>
-        <p className="muted">On your computer, open Yenae Script, then Settings, and choose “Add a device”. Scan the code it shows with this device.</p>
+        <p className="muted">On your computer, open Yenae Script, then Settings, and choose “Add a device”. Scan the code it shows with this device.{isInstalled() && isIos() && " It opens in Safari: add it to your Home Screen again from there."}</p>
       </div>
     );
   }
@@ -464,6 +465,7 @@ export function App() {
           </div>
         )}
         <main className="catalog-body" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 2)}>
+          {!query && <InstallNote once />}
           {!query && state.legacy.length + (state.oldApi?.length ?? 0) > 0 && (
             <div className="update-bar note-bar legacy-bar" role="status">
               <span className="grow">{oldScriptsNote(state.legacy.length, state.oldApi?.length ?? 0)}</span>
