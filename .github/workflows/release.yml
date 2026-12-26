@@ -323,7 +323,7 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/remote-$id" --jq '.assets | length' 2>/dev/null)" = 2 ]; then echo "there=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.helper.outputs.there != 'true'
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: remote/go.mod
           cache-dependency-path: remote/go.sum
