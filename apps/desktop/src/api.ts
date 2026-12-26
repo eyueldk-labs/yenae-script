@@ -127,6 +127,23 @@ export type ServerMsg =
   | { type: "run"; run: RunSummary }
   | { type: "event"; runId: string; event: RunEvent };
 
+/** Opening the app from the person's other devices (see the engine's remote.ts). */
+export interface Remote {
+  on: boolean;
+  status:
+    | { step: "off" | "getting" | "starting" }
+    | { step: "signIn" | "approve" | "https"; url: string }
+    | { step: "on"; address: string }
+    | { step: "error"; message: string };
+  devices: { id: string; name: string; addedAt: number; seenAt: number }[];
+}
+
+/** This is another device's browser: the engine's gate marks the page it serves. */
+export const isRemote = () => !!document.querySelector('meta[name="yenae-remote"]');
+
+/** This device has to be added on the computer first. */
+export class NotAdded extends Error {}
+
 export const isTauri = () => "__TAURI_INTERNALS__" in window;
 
 export interface Conn {
@@ -134,7 +151,7 @@ export interface Conn {
   token: string;
 }
 
-/** In the app, ask Tauri where the engine is. In a browser (dev), read ?engine=&token=. */
+/** In the app, ask Tauri where the engine is. On another device, it is where the page came from. In a browser (dev), read ?engine=&token=. */
 export async function connect(): Promise<Conn> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -147,6 +164,17 @@ export async function connect(): Promise<Conn> {
       if (st?.failed) throw new EngineError(st);
       await new Promise((r) => setTimeout(r, 250));
     }
+  }
+  if (isRemote()) {
+    // Opened with an invite: it is used up here, and the browser keeps this device's key.
+    const code = /^#add=(.+)$/.exec(location.hash)?.[1];
+    if (code) {
+      history.replaceState(null, "", "/");
+      const res = await fetch("/remote/add", { method: "POST", body: JSON.stringify({ code }) });
+      // Opening a used invite again on a device that was added is fine.
+      if (!res.ok && (await fetch("/api/state")).status === 401) throw new NotAdded((await res.json().catch(() => ({}))).error);
+    } else if ((await fetch("/api/state")).status === 401) throw new NotAdded();
+    return { base: location.origin, token: "" };
   }
   const q = new URLSearchParams(location.search);
   const token = q.get("token") ?? localStorage.getItem("yenae.token") ?? "";
@@ -181,12 +209,12 @@ export class Api {
     try {
       res = await fetch(this.conn.base + path, {
         method: body === undefined ? "GET" : "POST",
-        headers: { authorization: `Bearer ${this.conn.token}`, "content-type": "application/json" },
+        headers: { ...(this.conn.token && { authorization: `Bearer ${this.conn.token}` }), "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
       // fetch only says "Failed to fetch"; the cause is almost always the engine being down.
-      throw new Error("The engine isn't responding.");
+      throw new Error(isRemote() ? "Can't reach your computer. Is it on, and is Tailscale connected on this device?" : "The engine isn't responding.");
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -233,6 +261,16 @@ export class Api {
   writeFile = (script: string, path: string, text: string) => this.req<{ error: string | null }>("/api/script/file", { script, path, text });
   aiClients = () => this.req<import("./AiConnect").AiClient[]>("/api/ai");
   connectAi = (id: string) => this.req<import("./AiConnect").AiClient[]>("/api/ai/connect", { id });
+  remote = () => this.req<Remote>("/api/remote");
+  setRemote = (on: boolean) => this.req<Remote>("/api/remote", { on });
+  /** Opens the Tailscale page that is waiting for the person. */
+  openRemotePage = () => this.req("/api/remote/open", {});
+  /** An address that adds the device opening it. */
+  invite = () => this.req<{ url: string; until: number }>("/api/remote/invite", {});
+  removeDevice = (device: string) => this.req<Remote>("/api/remote/remove", { device });
+  signOutRemote = () => this.req<Remote>("/api/remote/sign-out", {});
+  /** Takes this device off (on another device). */
+  leave = () => this.req("/remote/leave", {});
   /** In VS Code or Cursor if installed, else the system's default app for .ts files. */
   open = async (script: string) => {
     const r = await this.req<{ path: string; editor: boolean }>("/api/open", { script });
@@ -251,10 +289,12 @@ export class Api {
     let ws: WebSocket | null = null;
     let closed = false;
     const open = () => {
-      ws = new WebSocket(`${this.conn.base.replace(/^http/, "ws")}/ws?token=${this.conn.token}`);
+      ws = new WebSocket(`${this.conn.base.replace(/^http/, "ws")}/ws${this.conn.token && `?token=${this.conn.token}`}`);
       ws.onopen = () => onStatus(true);
       ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-      ws.onclose = () => {
+      ws.onclose = (e) => {
+        // This device was removed on the computer: loading again says so.
+        if (e.code === 4401) return location.reload();
         onStatus(false);
         if (!closed) setTimeout(open, 1000);
       };

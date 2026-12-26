@@ -1,0 +1,13 @@
+{
+  "id": "c6bb656dc32e",
+  "files": {
+    "win32-x64": {
+      "name": "yenae-remote-windows-x64.exe.gz",
+      "sha256": "a208806267b4815444dddfae076d66c9159475dad820cc88fd463275e1ef27cb"
+    },
+    "linux-x64": {
+      "name": "yenae-remote-linux-x64.gz",
+      "sha256": "52f2026bc22508919cc5ea1e2de3ebda4970dd200a0540bb631da8fef571cbdd"
+    }
+  }
+}

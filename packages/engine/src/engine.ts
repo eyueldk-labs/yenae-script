@@ -3,6 +3,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { uptime } from "node:os";
 import { Store, type ScheduleRow } from "./db";
 import { removeOldBuns } from "./hosts";
+import { Remote } from "./remote";
 import { Runs } from "./runs";
 import { Scheduler } from "./scheduler";
 import { findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
@@ -46,6 +47,8 @@ export class Engine {
   /** Scripts' windows, tray icons and hotkeys (shown by the app's shell). */
   ui: Ui;
   scheduler: Scheduler;
+  /** Opening the app from the person's other devices. */
+  remote: Remote;
   settings: Settings;
   projects: Project[] = [];
   scripts: ScriptInfo[] = [];
@@ -74,6 +77,7 @@ export class Engine {
     });
     this.runs.ui = this.ui;
     this.scheduler = new Scheduler(this.store, (s) => this.runScheduled(s));
+    this.remote = new Remote(this, join(dataDir, "remote"));
   }
 
   get mcpUrl() {
@@ -139,6 +143,7 @@ export class Engine {
     this.scheduler.start();
     this.runAtStartup().catch(() => {});
     this.startAlwaysOn().catch(() => {});
+    this.remote.start();
   }
 
   // ---- always on: started with the app, started again whenever it stops ----
@@ -306,6 +311,7 @@ export class Engine {
     this.scheduler.stop();
     if (!this.handedOver) this.runs.quit();
     this.watcher?.close();
+    this.remote.stop();
   }
 
   // ---- updates: the next engine carries on with the running scripts ----
@@ -324,6 +330,8 @@ export class Engine {
     try {
       await this.runs.handOver();
       this.handedOver = true;
+      // The next engine's helper takes this computer's place in the network.
+      await this.remote.stop();
     } catch (e) {
       this.closing = false;
       this.scheduler.start();

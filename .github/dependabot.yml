@@ -21,6 +21,13 @@ updates:
   # Security updates only: any change here makes the release need the installer. Routine ones
   # go along with a change that needs it anyway (docs/release.md).
   open-pull-requests-limit: 0
+- package-ecosystem: gomod
+  directory: /remote
+  schedule:
+    interval: weekly
+  # Security updates only: every change makes people with remote access download the helper again.
+  # After one, run scripts/remote-helper.ts and commit remote-helper.json.
+  open-pull-requests-limit: 0
 - package-ecosystem: github-actions
   directory: /
   schedule:

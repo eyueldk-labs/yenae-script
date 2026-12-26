@@ -1,0 +1,47 @@
+# The remote-access helper (Go): its tests, that it builds to exactly what the engine expects,
+# and that it gets as far as Tailscale's sign-in page, on both systems the app runs on.
+name: remote
+
+on:
+  pull_request:
+    paths: ["remote/**", "scripts/remote-*.ts", "packages/engine/src/remote-helper.json", ".github/workflows/remote.yml"]
+  push:
+    branches: [main]
+    paths: ["remote/**", "scripts/remote-*.ts", "packages/engine/src/remote-helper.json", ".github/workflows/remote.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            program: yenae-remote-linux-x64
+          - os: windows-latest
+            program: yenae-remote-windows-x64.exe
+    runs-on: ${{ matrix.os }} # free for this public repo, which must never use our own CI server
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: remote/go.mod
+          cache-dependency-path: remote/go.sum
+      - run: bun scripts/remote-helper.ts helper --check
+      - run: bun scripts/remote-try.ts helper/${{ matrix.program }}
+      # The pretend network the test uses only runs on Linux.
+      - if: runner.os == 'Linux'
+        run: go vet ./... && go test ./...
+        working-directory: remote
