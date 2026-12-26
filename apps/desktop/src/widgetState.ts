@@ -3,7 +3,7 @@ import { Api, connect, isTauri, type RunSummary, type Script, type State } from 
 import { isLive } from "./fmt";
 import { setHueIds } from "./icons";
 
-/** Where a widget (a script's window) lives; see src-tauri/src/widgets.rs. */
+/** Where a script's window lives on the computer; see src-tauri/src/widgets.rs, which calls such a window a widget. */
 export type Spot = "own" | "panel" | "top" | "taskbar";
 type Shell = { picked: string | null; items: Record<string, { spot: Spot; small: boolean; order: number }> };
 

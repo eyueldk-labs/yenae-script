@@ -12,7 +12,7 @@ export default defineScript({
   async run({ params: { minutes } }) {
     let left = minutes * 60;
     let paused = false;
-    // The window's title too: kept on top and made small, a widget shows just that.
+    // The window's title too: kept on top and made small, it shows just that.
     const clock = () => `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     const win = await window({
       view: Timer,

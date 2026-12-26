@@ -50,8 +50,9 @@ A file without `defineScript` runs top to bottom with no form. The app groups sc
 Settings → **Use it on your other devices** opens the app on your phone or another computer. Turn it on, sign in to Tailscale once on the page that opens, then scan the code under **Add a device**. The other device needs the Tailscale app, signed in to the same account.
 
 - **Two locks.** The app is reachable only inside your own Tailscale network, on https, never from the open internet. Each device also needs its own key, which it gets from a one-time code made on this computer and which you can take back.
-- **What a device can do:** run, schedule, write and change scripts. The app doesn't offer it this computer's settings, AI apps' keys or remote access itself. But scripts can do anything on this computer, so trust an added device like someone sitting at it. Removing one ends its access at once; scripts and schedules it changed stay as they are, so check those if a device was stolen. Scripts' windows open on the computer only.
+- **What a device can do:** run, schedule, write and change scripts. The app doesn't offer it this computer's settings, AI apps' keys or remote access itself. But scripts can do anything on this computer, so trust an added device like someone sitting at it. Removing one ends its access at once; scripts and schedules it changed stay as they are, so check those if a device was stolen. Scripts' windows open on the device too (below).
 - **How it works:** the engine downloads a helper program (`remote/`, about 9 MB, built on Tailscale's `tsnet`) the first time and checks it against the fingerprint it was built with. The helper joins your network and passes requests to `packages/engine/src/gate.ts` on `127.0.0.1`.
+- **Scripts' windows:** the same live window can show on the computer and on devices at once. A script started on a device shows its windows there, and they stay off the computer's screen until someone picks them there. Each runs in a sandbox that can talk to its own script, not to the app (`packages/engine/src/bridge.ts`, `apps/desktop/src/ScriptWindow.tsx`). Tray icons, hotkeys, notifications and "keep on top" stay on the computer.
 
 ## Layout
 
@@ -83,7 +84,7 @@ bun run app:build         # installer for this OS
 
 Hotkey: `Ctrl+Shift+Space` (`Cmd+Shift+Space` on macOS) shows or hides the window. Closing the window keeps the app in the tray so schedules keep running.
 
-**Widgets:** a script's window can stay a normal window, or be a widget. Click the tray icon while a script window is open and the widgets panel opens by the clock, with a tab for each; one click switches between them. **Keep on top** takes a widget out of the panel and holds it over your other windows, where you can drag it or make it a small bar. The "…" menu gives it a taskbar button of its own (Windows) or puts it back in a normal window. The app remembers where each one goes. Linux on Wayland keeps normal windows, because apps can't place windows there (`src-tauri/src/widgets.rs`).
+**Windows:** what a script opens is a window, wherever it shows. Click the tray icon while one is open and the windows panel opens by the clock, with a tab for each; one click switches between them. **Keep on top** takes a window out of the panel and holds it over your other windows, where you can drag it or make it a small bar. The "…" menu gives it a taskbar button of its own (Windows) or puts it back in a normal window. The app remembers where each one goes. Linux on Wayland keeps normal windows, because apps can't place windows there (`src-tauri/src/widgets.rs`, where such a window is still called a widget).
 
 ## Install, update, uninstall
 

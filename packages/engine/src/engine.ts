@@ -422,14 +422,14 @@ export class Engine {
     return s;
   }
 
-  run(scriptId: string, params: Record<string, unknown>, source: RunSource) {
+  run(scriptId: string, params: Record<string, unknown>, source: RunSource, away = false) {
     if (this.closing) throw new Error("Yenae Script is updating. Try again in a moment.");
     const script = this.script(scriptId);
     if (script.error) throw new Error(`Can't run ${script.id}: ${script.error}`);
     const project = this.projects.find((p) => p.id === script.project)!;
     // Only the fields the script has now: a value saved for a field it dropped isn't passed on.
     const known = Object.fromEntries(Object.entries(params).filter(([k]) => k in (script.params ?? {})));
-    return this.runs.start(script, project, known, source);
+    return this.runs.start(script, project, known, source, away);
   }
 
   private async runScheduled(s: ScheduleRow): Promise<string | null> {

@@ -70,8 +70,24 @@ export interface RunSummary {
   endedAt: number | null;
   pendingAsk?: { id: number; request: AskRequest } | null;
   /** A running script's windows (hidden: closed by the person, still there to bring back). */
-  windows?: { label: string; title: string; hidden?: boolean }[];
+  windows?: ScriptWindow[];
 }
+
+/** One of a running script's windows. */
+export interface ScriptWindow {
+  label: string;
+  title: string;
+  hidden?: boolean;
+  /** Opened from another device: not on the computer's screen yet. */
+  away?: boolean;
+  /** It shows this web address. */
+  url?: string;
+}
+
+/** How another device shows a script's window: its page and the ticket its messages carry, or a web address. */
+export type WindowPage = { title: string; size?: [number, number] } & ({ src: string; ticket: string } | { url: string });
+/** A message to or from a script's window (the engine's ui.ts names them). */
+export type WindowMsg = { kind: string; [key: string]: unknown };
 
 export type AskRequest =
   | { kind: "text"; message: string; default?: string; secret?: boolean; multiline?: boolean; placeholder?: string }
@@ -125,7 +141,8 @@ export interface State {
 export type ServerMsg =
   | { type: "state" }
   | { type: "run"; run: RunSummary }
-  | { type: "event"; runId: string; event: RunEvent };
+  | { type: "event"; runId: string; event: RunEvent }
+  | { type: "window"; label: string; msg: WindowMsg };
 
 /** Opening the app from the person's other devices (see the engine's remote.ts). */
 export interface Remote {
@@ -198,6 +215,11 @@ export class EngineError extends Error {
 }
 
 export class Api {
+  private socket: WebSocket | null = null;
+  private windows = new Map<string, (msg: WindowMsg) => void>();
+  /** Runs started from this page. */
+  readonly started = new Set<string>();
+
   constructor(private conn: Conn) {}
 
   get token() {
@@ -223,12 +245,31 @@ export class Api {
 
   state = () => this.req<State>("/api/state");
   rescan = () => this.req<State>("/api/rescan", {});
-  run = (script: string, params: Record<string, unknown>) => this.req<{ id: string }>("/api/run", { script, params });
+  run = async (script: string, params: Record<string, unknown>) => {
+    const run = await this.req<{ id: string }>("/api/run", { script, params });
+    this.started.add(run.id);
+    return run;
+  };
   runs = (script: string) => this.req<RunSummary[]>(`/api/runs?script=${encodeURIComponent(script)}&limit=50`);
   getRun = (id: string) => this.req<RunDetail>(`/api/run/get?id=${encodeURIComponent(id)}`);
   stop = (run: string) => this.req("/api/run/stop", { run });
   /** Brings a running script's window forward (shows it if it was hidden). */
   showWindow = (label: string) => this.req("/api/window/show", { label });
+  /** What to show for a script's window on another device. */
+  window = (label: string) => this.req<WindowPage>(`/remote/window?label=${encodeURIComponent(label)}`);
+  /** Says something for a script's window shown here. False without a connection. */
+  tellWindow(label: string, msg: WindowMsg) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ label, msg }));
+    return true;
+  }
+  /** Hears what the engine has for a script's window shown here. Returns a function that stops it. */
+  onWindow(label: string, fn: (msg: WindowMsg) => void) {
+    this.windows.set(label, fn);
+    return () => {
+      if (this.windows.get(label) === fn) this.windows.delete(label);
+    };
+  }
   answer = (run: string, id: number, value: unknown) => this.req("/api/run/answer", { run, id, value });
   /** Tells an agent something while it works (to steer it). */
   say = (run: string, message: string) => this.req("/api/run/say", { run, message });
@@ -286,13 +327,16 @@ export class Api {
   setStartup = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/startup", { script, on, params });
   setAlwaysOn = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/always-on", { script, on, params });
 
-  listen(onMsg: (m: ServerMsg) => void, onStatus: (up: boolean) => void) {
-    let ws: WebSocket | null = null;
+  listen(onMsg: (m: Exclude<ServerMsg, { type: "window" }>) => void, onStatus: (up: boolean) => void) {
     let closed = false;
     const open = () => {
-      ws = new WebSocket(`${this.conn.base.replace(/^http/, "ws")}/ws${this.conn.token && `?token=${this.conn.token}`}`);
+      const ws = (this.socket = new WebSocket(`${this.conn.base.replace(/^http/, "ws")}/ws${this.conn.token && `?token=${this.conn.token}`}`));
       ws.onopen = () => onStatus(true);
-      ws.onmessage = (e) => onMsg(JSON.parse(e.data));
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data) as ServerMsg;
+        if (m.type === "window") this.windows.get(m.label)?.(m.msg);
+        else onMsg(m);
+      };
       ws.onclose = (e) => {
         // This device was removed on the computer: loading again says so.
         if (e.code === 4401) return location.reload();
@@ -303,7 +347,7 @@ export class Api {
     open();
     return () => {
       closed = true;
-      ws?.close();
+      this.socket?.close();
     };
   }
 }

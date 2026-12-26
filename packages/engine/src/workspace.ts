@@ -164,10 +164,12 @@ export default function Timer() {
   get a window of its own, or put what differs in it (\`id: params.city\`). What the view keeps itself
   (\`useState\`, typed text) stays, so show results from \`state\`. A scheduled run updates it without
   bringing it to the front. In the same run, opening it again (say, from a hotkey) also gives the same window.
-- **Widgets**: the person can move any script's window into the widgets panel (a click on the app's
-  tray icon), keep it on top of other windows, or give it a taskbar button; the app remembers where.
-  Nothing to do for it, but a view looks best there when it fills its window at any size
-  (\`className="h-full"\`). Kept on top it can shrink to its title, so put what matters there as it
+- **One window, many places**: the person can move any script's window into the windows panel (a click on
+  the app's tray icon), keep it on top of other windows, give it a taskbar button, or open it in a browser on
+  their phone or another computer, also while it is open here. Nothing to do for it, but make a view that
+  fills its window at any size (\`className="h-full"\`) and also works 360 pixels wide, by touch.
+  Keep what matters in the script (\`state\`), not in \`localStorage\`: a browser elsewhere starts without it.
+  A \`url\` window opens there as a normal web page; one on \`localhost\` only works on this computer. Kept on top it can shrink to its title, so put what matters there as it
   changes: \`win.set({ title: "24:59", state })\`.
 - The handle: \`win.set({...})\`, \`win.focus()\`, \`win.emit(name, data)\`, \`win.on(name, fn)\`, \`win.close()\`, \`win.closed\`.
 - In the view, \`useScript()\` gives \`state\`, \`api\` (each call returns a promise of the script's result),
