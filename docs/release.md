@@ -44,7 +44,7 @@ A full update closes the app for a moment, so a change to the shell should be wo
 
 ### Testing updates
 
-`bun scripts/update-test.ts` builds the app, updates it while a script with a window runs, and checks that the script goes on. The `update` workflow runs it on Windows and Linux after a merge, and a release waits for it.
+`bun scripts/update-test.ts` builds the app, updates it while a script with a window runs, and checks that the script goes on. The `update` workflow runs it on Windows and Linux after a merge, and a release waits for it. On Windows it then runs `bun scripts/widgets-test.ts`, which uses the widgets with a real mouse and keeps the screenshots.
 
 To try one by hand, a debug build (`bun x tauri build --debug --no-bundle`) accepts `YENAE_BUNDLE_FEED=http://127.0.0.1:8787/bundle.json`, `YENAE_FULL_FEED=http://127.0.0.1:8787/latest.json` and `YENAE_CHECK_SECS=10`.
 
@@ -81,5 +81,7 @@ The download page (`site/`) is published to GitHub Pages by `.github/workflows/p
   - Start with Windows, then reboot: the app starts in the tray and schedules run
   - the tray tooltip says "1 needs you" when a schedule fails
   - `Ctrl+Shift+Space` shows the window with the cursor in search
+  - clicking the tray icon opens and closes the widgets panel by the clock
+  - a widget's taskbar button can be pinned, shows its script's icon, and starts the script after a restart
 
 Code signing is left out. Unsigned Windows installers show a SmartScreen warning ("More info → Run anyway").

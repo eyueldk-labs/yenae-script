@@ -26,12 +26,22 @@ export interface WindowPlace {
   maximized: boolean;
 }
 
+/** What the shell needs to keep a window where the person put it: in the widgets panel, on top, on the taskbar. */
+export interface WidgetInfo {
+  /** The same for every run of the script, so its place is remembered: "<script id>|<window id>". */
+  key: string;
+  /** The script's name. */
+  name: string;
+  /** Started by a schedule or with the app: don't bring it forward if it lives in the panel. */
+  quiet: boolean;
+}
+
 /**
  * Engine -> shell. `restore` marks something an update may have closed: the shell leaves it
  * alone if it is still there, and otherwise opens it without taking the focus.
  */
 export type ToShell =
-  | { op: "window.open"; req: number; restore?: true; place?: WindowPlace; label: string; run: string; dir?: string; entry?: string; files?: Record<string, string>; runtime?: string; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
+  | { op: "window.open"; req: number; restore?: true; place?: WindowPlace; label: string; run: string; widget: WidgetInfo; dir?: string; entry?: string; files?: Record<string, string>; runtime?: string; url?: string; options: Omit<WindowSpec, "view" | "html" | "url" | "state" | "theme">; init: { state: unknown; theme: boolean; transparent: boolean; html: boolean } }
   | { op: "window.set"; label: string; options: Partial<WindowSpec> }
   | { op: "window.send"; label: string; msg: { kind: "state"; state: unknown } | { kind: "emit"; name: string; data: unknown } | { kind: "reply"; call: number; value?: unknown; error?: string } }
   | { op: "window.focus"; label: string }
@@ -50,6 +60,8 @@ export type FromShell =
   | { t: "reply"; req: number; error?: string; value?: unknown }
   | { t: "closed"; label: string }
   | { t: "hidden"; label: string }
+  /** The person brought a hidden window back from the widgets panel. */
+  | { t: "shown"; label: string }
   | { t: "view"; label: string; msg: { kind: "hello" } | { kind: "call"; id: number; name: string; data: unknown } | { kind: "emit"; name: string; data: unknown } }
   | { t: "tray"; label: string; kind: "click" } | { t: "tray"; label: string; kind: "menu"; item: number }
   | { t: "hotkey"; label: string };
@@ -82,7 +94,7 @@ export interface UiDeps {
   /** Sends a message to a run's script process. */
   send(run: string, msg: ToRunner): void;
   /** The running script's package folder and tile icon. */
-  script(run: string): { pkgDir: string; name: string; icon?: string } | undefined;
+  script(run: string): { pkgDir: string; name: string; icon?: string; id: string; quiet: boolean } | undefined;
   /** The runtime folder (React and the view helpers). */
   runtime(): Promise<string>;
   /** A line in the run's output, so its history shows what it opened and when it closed. */
@@ -231,7 +243,8 @@ export class Ui {
         if (!s) throw new Error("This run has ended.");
         const { view, viewExport, html, url, state, theme, ...options } = cmd.options;
         const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
-        const base = { label, run, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
+        const widget = { key: `${s.id}|${cmd.id}`, name: s.name, quiet: s.quiet };
+        const base = { label, run, widget, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
         const name = `the window “${base.options.title}”`;
         this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null, name, title: base.options.title, hidden: base.options.visible === false });
         try {
@@ -361,6 +374,8 @@ export class Ui {
       this.deps.note?.(item.run, `${item.name ? item.name.charAt(0).toUpperCase() + item.name.slice(1) : "A window"} was closed. The script keeps running in the background.`);
       this.setHidden(item, true);
       to({ id: item.id, kind: "hidden" });
+    } else if (msg.t === "shown") {
+      this.setHidden(item, false);
     } else if (msg.t === "view") {
       const m = msg.msg;
       if (m.kind === "hello") this.shell?.({ op: "window.send", label: msg.label, msg: { kind: "state", state: item.state ?? null } });

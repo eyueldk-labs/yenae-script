@@ -698,3 +698,26 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 .switch:focus-visible .switch-knob { outline: 2px solid var(--ring, var(--brand)); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .switch-knob, .switch-knob::after { transition: none; } }
 .switch:hover, .switch:active { background: none; }
+
+/* Widgets: the panel by the clock, and the frame of one outside it. A widget's own window lies
+   over the room left for it, so these measures are the ones in src-tauri/src/widgets.rs. */
+.wp { height: 100%; display: grid; grid-template: 52px 1fr 48px / 92px minmax(0, 1fr); border: 1px solid var(--line); }
+.wp-tabs { grid-row: 1 / -1; background: var(--panel); padding: 7px 6px; display: flex; flex-direction: column; gap: 4px; overflow: hidden auto; scrollbar-width: none; }
+.wp-tab { flex: none; flex-direction: column; gap: 5px; width: 100%; padding: 8px 4px 7px; background: none; border-radius: var(--radius); }
+.wp-tab[aria-current] { background: var(--tray); box-shadow: 0 1px 3px rgb(15 22 45 / 0.14); }
+.wp-tab-icon { position: relative; }
+.wp-badge { position: absolute; top: -6px; right: -7px; padding: 2px; box-sizing: content-box; border-radius: 99px; background: var(--brand); color: var(--on-brand); }
+.wp-tab-name { font-size: 11.5px; line-height: 1.2; max-width: 100%; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.wp-head { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 14px; min-width: 0; }
+.wp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.wp-room { min-height: 0; overflow: auto; }
+.wp-choices { justify-content: center; }
+.wp-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px 0 8px; border-top: 1px solid var(--line); }
+.wp-launch { background: none; min-height: 34px; padding: 4px 8px; }
+.wh { height: 100%; border: 1px solid var(--line); }
+.wh-bar { height: 40px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 8px; cursor: default; user-select: none; }
+.wh-bar .wp-name { font-size: 13px; padding-left: 6px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.wh-tile { display: flex; pointer-events: none; }
+.wh-bar .ib { min-width: 30px; min-height: 30px; }
+:is(.wp, .wh) .glyph { display: grid; place-items: center; flex: none; background: var(--hue); color: #fff; }
+.wp-tab:not([aria-current]):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }

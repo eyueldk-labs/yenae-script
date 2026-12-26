@@ -638,6 +638,8 @@ export default defineScript({
     const fs = require("node:fs");
     expect(fs.readFileSync(join(open.dir, open.entry), "utf8")).toContain("importmap");
     expect(fs.readFileSync(join(open.dir, "_theme.css"), "utf8")).toContain("text-xl");
+    // The shell learns whose window it is, to remember where the person keeps it.
+    expect(open.widget).toEqual({ key: "win|w1", name: "Win", quiet: false });
     // The app lists the run's window, and can bring it forward.
     expect((engine.runs.live.get(run.id) as any).windows).toEqual([{ label: open.label, title: "Win" }]);
     engine.ui.show(open.label);
@@ -707,6 +709,10 @@ export default defineScript({
     // Picking it in the app brings it back.
     engine.ui.show(open.label);
     expect((engine.runs.live.get(run.id) as any).windows).toEqual([{ label: open.label, title: "Bg" }]);
+    // So does picking it in the widgets panel, where the shell shows it by itself.
+    engine.ui.fromShell({ t: "hidden", label: open.label });
+    engine.ui.fromShell({ t: "shown", label: open.label });
+    expect(engine.ui.windows(run.id)).toEqual([{ label: open.label, title: "Bg" }]);
     engine.runs.stop(run.id);
     await engine.runs.whenDone(run.id);
     const out = engine.store.getRun(run.id)!.events.filter((e) => e.t === "out").map((e: any) => e.text).join("");

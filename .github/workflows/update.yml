@@ -1,6 +1,6 @@
 # Updates the real app while a script runs in it (scripts/update-test.ts): the script and its
-# window must carry on. Slow, so it runs after a merge that touches what it covers, and the
-# release waits for it.
+# window must carry on. On Windows it then uses the widgets (scripts/widgets-test.ts). Slow, so
+# it runs after a merge that touches what it covers, and the release waits for it.
 name: update
 
 on:
@@ -45,3 +45,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test packages/engine/test/update.test.ts
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}bun scripts/update-test.ts
+      # The widgets panel, on top and on the taskbar, with a real mouse, in the app just built.
+      - if: runner.os == 'Windows'
+        run: bun scripts/widgets-test.ts widgets-shots
+      - if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v7
+        with:
+          name: widgets
+          path: widgets-shots
+          retention-days: 7
+          if-no-files-found: ignore
