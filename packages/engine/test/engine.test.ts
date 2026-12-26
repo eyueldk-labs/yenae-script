@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/engine";
@@ -204,6 +204,76 @@ test("delete takes a script out of its package (or the whole package when alone)
   expect(await engine.restoreScript(t2)).toBe(solo);
   expect(engine.script(solo).name).toBe("Solo one");
 }, 30_000);
+
+test("a package can be deleted while its script, or a program that script opened, is still running", async () => {
+  // Both sit in the package's folder, and Windows doesn't let such a folder be moved.
+  const ws = engine.settings.workspace;
+  writePackage(ws, "opener", [
+    {
+      exportAs: "default",
+      file: "opener.ts",
+      body: `import { defineScript } from "@yenae/script";
+import { spawn } from "node:child_process";
+export default defineScript({ name: "Opener", params: { stay: { type: "boolean", default: false } }, async run({ params }) {
+  const program = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "ignore" });
+  program.unref();
+  console.log("pid", program.pid);
+  if (params.stay) await new Promise((r) => setTimeout(r, 60000));
+} });`,
+    },
+  ]);
+  await engine.rescan();
+  const printed = (id: string) => (engine.runs.get(id)!.events as any[]).map((e) => e.text ?? "").join("");
+  const program = (id: string) => Number(printed(id).match(/pid (\d+)/)?.[1]);
+
+  const opened = engine.run("opener", {}, "manual");
+  expect((await engine.runs.whenDone(opened.id)).status).toBe("ok");
+  const pid = program(opened.id);
+  try {
+    process.kill(pid, 0); // Still open.
+    const trash = await engine.deleteScript("opener");
+    expect(engine.scripts.some((s) => s.id === "opener")).toBe(false);
+    expect(existsSync(join(ws, "opener/package.json"))).toBe(false);
+    // The empty folder can be there still; that doesn't stop it from being put back.
+    mkdirSync(join(ws, "opener"), { recursive: true });
+    expect(await engine.restoreScript(trash)).toBe("opener");
+    expect(engine.script("opener").error).toBeUndefined();
+  } finally {
+    process.kill(pid);
+  }
+
+  const going = engine.run("opener", { stay: true }, "manual");
+  while (!program(going.id)) await Bun.sleep(20);
+  try {
+    await engine.deleteScript("opener");
+    expect(engine.runs.get(going.id)!.status).toBe("stopped");
+    expect(existsSync(join(ws, "opener/package.json"))).toBe(false);
+  } finally {
+    try {
+      process.kill(program(going.id));
+    } catch {} // Stopped along with the script (Windows).
+  }
+}, 60_000);
+
+test.if(process.platform === "win32")("a package that can't be deleted stays whole, with its settings", async () => {
+  const ws = engine.settings.workspace;
+  const { id } = await engine.newScript("Held one");
+  engine.setSchedule(id, "1h", {}, true);
+  const files = engine.packageFiles(id).files;
+  const holder = Bun.spawn([process.execPath, "-e", "console.log('up'); setTimeout(() => {}, 60000)"], { cwd: join(ws, id, "src"), stdout: "pipe" });
+  try {
+    await holder.stdout.getReader().read();
+    await expect(engine.deleteScript(id)).rejects.toThrow("Another program is using");
+  } finally {
+    holder.kill();
+    await holder.exited;
+  }
+  expect(engine.packageFiles(id).files).toEqual(files);
+  expect(engine.script(id).error).toBeUndefined();
+  expect(engine.store.schedules().find((s) => s.script === id)?.enabled).toBe(true);
+  await engine.deleteScript(id);
+  expect(existsSync(join(ws, id))).toBe(false);
+}, 60_000);
 
 test("startup scripts run once after the computer starts, not after an app restart", async () => {
   const data = join(dir, "data");
