@@ -517,6 +517,14 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 .engine-log { max-width: min(640px, 100%); text-align: left; }
 
 /* Edit window: "describe a change" on top, the package's files and the editor under it. */
+.remote-title { font-weight: 500; }
+.remote-now:empty { display: none; }
+.remote-actions { margin-top: 4px; }
+.invite { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.qr { flex: none; width: 168px; height: 168px; border-radius: 8px; }
+.invite-steps { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.invite-steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.not-added { max-width: 420px; margin: 0 auto; padding: 0 24px; text-align: center; }
 .dialog.wide { max-width: 980px; }
 .ask-bar.edit-ask { margin: 0 0 12px; }
 .edit-note { margin: -4px 0 12px; }

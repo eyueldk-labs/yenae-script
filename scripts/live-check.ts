@@ -11,7 +11,8 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { unzipSync } from "fflate";
+import { gunzipSync, unzipSync } from "fflate";
+import helper from "../packages/engine/src/remote-helper.json";
 import { shellId } from "./shell-id";
 
 const [version, folder] = process.argv.slice(2);
@@ -129,12 +130,24 @@ async function tryEngine(zip: Uint8Array) {
   }
 }
 
+/** What the engine downloads when remote access is turned on (it has its own release, live before the app's). */
+async function checkHelper(name: string, sha256: string) {
+  const res = await patiently(async () => {
+    const got = await fetch(`${releases}/download/remote-${helper.id}/${name}`, { signal: AbortSignal.timeout(120_000) });
+    if (!got.ok) throw new Error(`${name} answered ${got.status}`);
+    return got;
+  });
+  if (createHash("sha256").update(gunzipSync(new Uint8Array(await res.arrayBuffer()))).digest("hex") !== sha256) throw new Error(`${name} isn't the one the engine expects`);
+  console.log(`✓ ${name} is the one the engine expects`);
+}
+
 const [small, full] = await Promise.all([feed("bundle.json"), feed("latest.json")]);
 const bundle = small.platforms[`bundle-${shellId()}`];
 if (!bundle) throw new Error("bundle.json has no small update for this shell");
 const installers = { "windows-x86_64": "_x64-setup.exe", "linux-x86_64": "_amd64.AppImage", "linux-x86_64-deb": "_amd64.deb" };
 const [zip] = await Promise.all([
   download("the small update", `yenae-bundle-${version}.zip`, bundle),
+  ...Object.values(helper.files).map((f) => checkHelper(f.name, f.sha256)),
   ...Object.entries(installers).map(([os, end]) => {
     const installer = full.platforms[os];
     if (!installer) throw new Error(`latest.json has no installer for ${os}`);

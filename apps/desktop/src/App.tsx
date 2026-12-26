@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Eye, MessageCircleQuestion, Plus, RefreshCw, RotateCcw, Search, Settings, Sparkles, Undo2, X } from "lucide-react";
-import { Api, EngineError, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
+import { Api, EngineError, NotAdded, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
 import { missing, startValues } from "./Form";
 import { ConfirmDeleteDialog, NewScriptDialog, RenameDialog, SettingsDialog, modalOpen } from "./Dialogs";
 import { EditScriptDialog } from "./EditScript";
@@ -49,11 +49,13 @@ export function App() {
 
   // Set when the background engine couldn't start: why, its last words, and the log file.
   const [engineFail, setEngineFail] = useState<EngineStatus | null>(null);
+  // On another device that has to be added on the computer first: why, if an invite didn't work.
+  const [notAdded, setNotAdded] = useState<{ why: string } | null>(null);
   const [connectKey, setConnectKey] = useState(0);
   useEffect(() => {
     connect()
       .then((c) => setApi(new Api(c)))
-      .catch((e) => (e instanceof EngineError ? setEngineFail(e.status) : setError(e.message)));
+      .catch((e) => (e instanceof EngineError ? setEngineFail(e.status) : e instanceof NotAdded ? setNotAdded({ why: e.message }) : setError(e.message)));
   }, [connectKey]);
 
   // Relative times ("4 min ago", "next in 6 min") stay true while the window is left open.
@@ -322,6 +324,17 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  if (notAdded) {
+    return (
+      <div className="center not-added">
+        <Logo />
+        <p>
+          <b>{notAdded.why || "This device isn't added yet."}</b>
+        </p>
+        <p className="muted">On your computer, open Yenae Script, then Settings, and choose “Add a device”. Scan the code it shows with this device.</p>
+      </div>
+    );
+  }
   if (error && !state) {
     return (
       <div className="center">

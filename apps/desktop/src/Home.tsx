@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, MessageCircleQuestion, Pencil, Play, Settings2, Square, TextCursorInput, Trash2 } from "lucide-react";
-import type { Api, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
+import { isRemote, type Api, type ParamSpec, type RunDetail, type RunSummary, type Script, type State } from "./api";
 import { Glyph, hueOf } from "./icons";
 import { Menu, type MenuEntry } from "./Menu";
 import { fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
@@ -96,10 +96,15 @@ export function Home({
       { label: "Edit…", icon: Pencil, onSelect: () => onEdit(id) },
       { label: "Rename…", icon: TextCursorInput, onSelect: () => onRename(id), disabled: !!s.error },
       "separator",
-      { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(id).catch(() => {}) },
-      { heading: "For developers" },
-      { label: "Open file", icon: FileCode, onSelect: () => api.open(id).catch(() => {}) },
-      "separator",
+      // These open on the computer itself.
+      ...(isRemote()
+        ? []
+        : ([
+            { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(id).catch(() => {}) },
+            { heading: "For developers" },
+            { label: "Open file", icon: FileCode, onSelect: () => api.open(id).catch(() => {}) },
+            "separator",
+          ] satisfies MenuEntry[])),
       { label: "Delete…", icon: Trash2, danger: true, onSelect: () => onDelete(id) },
     ];
   };
@@ -174,7 +179,7 @@ export function Home({
             />
           </div>
         </div>
-        {!!live?.windows?.length && (
+        {!!live?.windows?.length && !isRemote() && (
           <ul className="card-windows" aria-label={`Windows of ${s.name}`}>
             {live.windows.map((w) => (
               <li key={w.label}>

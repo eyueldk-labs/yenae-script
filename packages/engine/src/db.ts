@@ -36,6 +36,15 @@ export interface ScheduleRow {
   lastRunId: string | null;
 }
 
+/** Another device the person added for remote access. Only a hash of its key is kept. */
+export interface DeviceRow {
+  id: string;
+  name: string;
+  keyHash: string;
+  addedAt: number;
+  seenAt: number;
+}
+
 export class Store {
   db: Database;
 
@@ -58,6 +67,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS meta_cache (
         path TEXT PRIMARY KEY, stamp TEXT NOT NULL, meta TEXT
+      );
+      CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+        added_at INTEGER NOT NULL, seen_at INTEGER NOT NULL
       );
     `);
     // Scripts are grouped by package now: the hand-made groups and order of older versions go.
@@ -166,6 +179,22 @@ export class Store {
          enabled = excluded.enabled, next_run = excluded.next_run, last_run_id = excluded.last_run_id`,
       [s.script, s.every, JSON.stringify(s.params), s.enabled ? 1 : 0, s.nextRun, s.lastRunId],
     );
+  }
+
+  devices(): DeviceRow[] {
+    return this.db.query("SELECT id, name, key_hash AS keyHash, added_at AS addedAt, seen_at AS seenAt FROM devices ORDER BY added_at").all() as DeviceRow[];
+  }
+
+  addDevice(d: DeviceRow) {
+    this.db.run("INSERT INTO devices (id, name, key_hash, added_at, seen_at) VALUES (?, ?, ?, ?, ?)", [d.id, d.name, d.keyHash, d.addedAt, d.seenAt]);
+  }
+
+  sawDevice(id: string, at: number) {
+    this.db.run("UPDATE devices SET seen_at = ? WHERE id = ?", [at, id]);
+  }
+
+  removeDevice(id: string) {
+    this.db.run("DELETE FROM devices WHERE id = ?", [id]);
   }
 
   cachedMeta(path: string, stamp: string): { meta: unknown } | null {
