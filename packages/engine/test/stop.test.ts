@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Engine } from "../src/engine";
@@ -71,21 +71,48 @@ async function stopped(name: string) {
 
 test("Stop ends a script at once", async () => {
   await stopped("plain"); // The first one on a machine can wait for a virus scan.
-  expect((await stopped("plain")).took).toBeGreaterThan(0);
+  expect((await stopped("plain")).took).toBeLessThan(500);
 }, 30_000);
 
 test("Stop ends what the script started too", async () => {
   const { took, pid } = await stopped("helper");
-  expect(took).toBeGreaterThan(0);
-  console.log("helper alive:", alive(pid));
+  expect(took).toBeLessThan(500);
+  for (const end = Date.now() + 3000; alive(pid) && Date.now() < end; ) await Bun.sleep(20);
+  expect(alive(pid)).toBe(false);
 }, 30_000);
 
 test("Stop doesn't wait for a program the script opened to be closed", async () => {
   const { took, pid } = await stopped("opened");
   try {
-    expect(took).toBeGreaterThan(0);
+    expect(took).toBeLessThan(1000);
   } finally {
     if (alive(pid)) process.kill(pid);
   }
 }, 30_000);
 
+test("Stop doesn't wait for a script's packages to be installed", async () => {
+  const path = join(engine.settings.workspace, "s/package.json");
+  const before = readFileSync(path, "utf8");
+  writeFileSync(path, JSON.stringify({ ...JSON.parse(before), scripts: { preinstall: `bun -e "setTimeout(() => {}, 4000)"` } }));
+  try {
+    const { id } = engine.run("s#plain", {}, "manual");
+    while (!JSON.stringify(engine.runs.get(id)!.events).includes("Installing")) await Bun.sleep(10);
+    engine.runs.stop(id);
+    const run = await engine.runs.whenDone(id);
+    expect(run.status).toBe("stopped");
+    expect(run.endedAt! - run.startedAt).toBeLessThan(1000);
+  } finally {
+    writeFileSync(path, before);
+  }
+}, 30_000);
+
+test("a script that is stopping says so until it has ended", async () => {
+  const { id } = engine.run("s#plain", {}, "manual");
+  const told: unknown[] = [];
+  const off = engine.runs.on((m) => m.type === "run" && m.run.id === id && told.push([m.run.status, m.run.stopping ?? false]));
+  while (!engine.runs.get(id)!.events.length) await Bun.sleep(10);
+  engine.runs.stop(id);
+  await engine.runs.whenDone(id);
+  off();
+  expect(told).toEqual([["running", true], ["stopped", false]]);
+}, 30_000);
