@@ -45,6 +45,14 @@ A file without `defineScript` runs top to bottom with no form. The app groups sc
 - **MCP:** the app serves MCP at `http://127.0.0.1:47321/mcp` (token in `.mcp.json`). Settings → **Use with your AI apps** connects Claude Code, Claude Desktop, Codex, Grok Build, Cursor, VS Code (Copilot) and OpenCode in one click, or shows the steps (`packages/engine/src/ai-clients.ts`). Claude Desktop goes through `.yenae/mcp-bridge.js`, run by the bundled Bun. Tools: `guide`, `list_scripts`, `read_file`, `write_file`, `run_script`, `answer_question`, `get_run`, `stop_run`, `list_runs`, `set_schedule`.
 - **Agents:** New script, asking for a change and "Fix it" run the person's own coding agent (Claude Code, Codex, Grok Build, OpenCode or T3 Code, whichever is installed) headless in the scripts folder: no terminal window. A small picker beside each ask box chooses the agent, its model and its effort ("Default" leaves the agent's own setting), remembered on that computer per agent. Models come from the agent where it can list them (`codex debug models`, `opencode models`, `grok models`); Claude Code uses its aliases (Opus, Sonnet…). T3 Code runs the work as one of its threads (`t3 thread start … --wait --json`), so T3 Code has to be open. Asking for another change or fix while one is under way passes it to the agent already working on that script. Its steps and summary stream into the script's panel as a run, Stop ends it, and History keeps it (`packages/engine/src/agents.ts`). Yenae Script has no agent of its own.
 
+## Remote access
+
+Settings → **Use it on your other devices** opens the app on your phone or another computer. Turn it on, sign in to Tailscale once on the page that opens, then scan the code under **Add a device**. The other device needs the Tailscale app, signed in to the same account.
+
+- **Two locks.** The app is reachable only inside your own Tailscale network, on https, never from the open internet. Each device also needs its own key, which it gets from a one-time code made on this computer and which you can take back.
+- **What a device can do:** run, schedule, write and change scripts. The app doesn't offer it this computer's settings, AI apps' keys or remote access itself. But scripts can do anything on this computer, so trust an added device like someone sitting at it. Removing one ends its access at once; scripts and schedules it changed stay as they are, so check those if a device was stolen. Scripts' windows open on the computer only.
+- **How it works:** the engine downloads a helper program (`remote/`, about 9 MB, built on Tailscale's `tsnet`) the first time and checks it against the fingerprint it was built with. The helper joins your network and passes requests to `packages/engine/src/gate.ts` on `127.0.0.1`.
+
 ## Layout
 
 | Path | What |
@@ -52,6 +60,7 @@ A file without `defineScript` runs top to bottom with no form. The app groups sc
 | `packages/sdk` | `@yenae/script`, the API scripts import (no dependencies), and `@yenae/script/view` for windows. |
 | `packages/engine` | Bun process: finds scripts, runs them, history (SQLite), schedules, HTTP API, MCP. |
 | `apps/desktop` | Tauri 2 shell (tray, hotkey, autostart, scripts' windows in `src-tauri/src/script_ui.rs`) and the React UI. |
+| `remote` | The remote-access helper (Go). |
 | `examples/workspace` | Example packages, including the Chrome extension updater. |
 | `scripts/prepare.ts` | Builds the engine and the script windows' runtime, and downloads the pinned Bun that the app ships. |
 

@@ -3,8 +3,8 @@
 # updates. Everything goes into a draft first and is published at the end, once the tests
 # pass on both systems and the draft's own files work, so an app never sees half a release.
 #
-# Runs by itself once every check on a new main commit is green (ci, and shell and update
-# when they ran): the version goes up by one patch and the notes are the commit titles. You can
+# Runs by itself once every check on a new main commit is green (ci, and shell, update and
+# remote when they ran): the version goes up by one patch and the notes are the commit titles. You can
 # also push a version tag (v0.2.0) or start it by hand from the Actions tab (type the
 # version and, ideally, what's new in plain words).
 #
@@ -14,7 +14,7 @@ name: release
 on:
   # A main commit's checks finished; the gate in prepare releases only when all are green.
   workflow_run:
-    workflows: [ci, shell, update]
+    workflows: [ci, shell, update, remote]
     types: [completed]
     branches: [main]
   push:
@@ -47,7 +47,7 @@ jobs:
       sha: ${{ steps.gate.outputs.sha }}
     steps:
       # By hand or by tag: always. After a main commit's checks: only when every check on
-      # that exact commit finished green and it isn't released yet. ci, shell and update each
+      # that exact commit finished green and it isn't released yet. ci, shell, update and remote each
       # trigger this, so the one that finishes last does the release.
       - id: gate
         name: Gate
@@ -63,7 +63,7 @@ jobs:
           echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
           if [ "$RUN_EVENT" != "push" ]; then echo "Not a push to main: nothing to release."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RUN_SHA&event=push&per_page=100" \
-            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "shell" or .name == "update")]')
+            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "shell" or .name == "update" or .name == "remote")]')
           echo "$runs" | jq -r '.[] | "\(.name): \(.status) \(.conclusion)"'
           if [ "$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')" != 0 ]; then
             echo "Another check is still running; its finish releases this commit."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
@@ -263,7 +263,7 @@ jobs:
   # checked there, published as it is, and checked again where apps get it.
   publish:
     needs: [prepare, test, build]
-    timeout-minutes: 12 # room for the live check's own limit and for going back after it
+    timeout-minutes: 16 # room for a new remote-access helper, the live check's own limit and for going back after it
     runs-on: ubuntu-latest # free for this public repo, which must never use our own CI server
     permissions:
       contents: write
@@ -305,6 +305,29 @@ jobs:
           cp dl/*_x64-setup.exe out/Yenae-Script-Setup.exe
           cp dl/*_amd64.AppImage out/Yenae-Script.AppImage
           cp dl/*_amd64.deb out/yenae-script.deb
+      # The engine downloads this when someone turns remote access on. It has a release of its
+      # own, made once for each version of it, never shown as the newest.
+      - name: Is the remote-access helper there?
+        id: helper
+        run: |
+          id=$(jq -r .id packages/engine/src/remote-helper.json)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/remote-$id" --jq '.assets | length' 2>/dev/null)" = 2 ]; then echo "there=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.helper.outputs.there != 'true'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: remote/go.mod
+          cache-dependency-path: remote/go.sum
+      - name: Build and publish the remote-access helper
+        if: steps.helper.outputs.there != 'true'
+        env:
+          ID: ${{ steps.helper.outputs.id }}
+          SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          bun scripts/remote-helper.ts helper --check
+          gh release delete "remote-$ID" --yes 2>/dev/null || true # left half-made by a failed run
+          gh release create "remote-$ID" helper/*.gz --prerelease --latest=false --target "$SHA" \
+            --title "Remote access helper $ID" --notes "Yenae Script downloads this by itself when you turn on remote access. There is nothing to install here."
       - name: Upload to the draft
         run: gh release upload "v$V" out/yenae-bundle-$V.zip out/bundle.json out/latest.json out/Yenae-Script-Setup.exe out/Yenae-Script.AppImage out/yenae-script.deb --clobber
       - name: Check the draft

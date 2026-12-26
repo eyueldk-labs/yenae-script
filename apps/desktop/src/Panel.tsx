@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
-import { isTauri } from "./api";
+import { isRemote, isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
@@ -207,10 +207,15 @@ export function Panel({
   const menuItems: MenuEntry[] = [
     { label: "Edit…", icon: Pencil, onSelect: () => onEdit() },
     "separator",
-    { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
-    { heading: "For developers" },
-    { label: "Open file", icon: FileCode, onSelect: () => api.open(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
-    "separator",
+    // These open on the computer itself.
+    ...(isRemote()
+      ? []
+      : ([
+          { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
+          { heading: "For developers" },
+          { label: "Open file", icon: FileCode, onSelect: () => api.open(script.id).catch((e) => setMsg({ text: e.message, tone: "bad" })) },
+          "separator",
+        ] satisfies MenuEntry[])),
     { label: "Delete…", icon: Trash2, danger: true, onSelect: onDelete },
   ];
 
@@ -505,7 +510,7 @@ export function Panel({
                 </button>
               </div>
             ) : null}
-            {live?.windows?.length ? (
+            {live?.windows?.length && !isRemote() ? (
               <section className="run-windows" aria-label="Windows">
                 <h3>{live.windows.length === 1 ? "Window" : "Windows"}</h3>
                 {live.windows.map((w) => (
