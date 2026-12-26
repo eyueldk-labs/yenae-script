@@ -298,6 +298,9 @@ export class Api {
     this.req<{ run: string }>("/api/edit-with", { script, harness, instructions });
   /** The models an agent offers, with their effort levels. */
   agentModels = (harness: string) => this.req<AgentModel[]>(`/api/agent-models?harness=${encodeURIComponent(harness)}`);
+  /** Changes the name shown; history, schedule and settings stay. */
+  renameScript = (script: string, name: string) => this.req("/api/script/rename", { script, name });
+  renamePackage = (id: string, name: string) => this.req("/api/package/rename", { package: id, name });
   /** Moves a script to the trash; `trash` restores it. */
   deleteScript = (script: string) => this.req<{ trash: string }>("/api/script/delete", { script });
   restoreScript = (trash: string) => this.req<{ id: string }>("/api/script/restore", { trash });
