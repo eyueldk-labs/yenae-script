@@ -102,7 +102,7 @@ export async function callApi(engine: Engine, { method, url, body, away }: ApiRe
         await engine.scanning;
         return engine.state();
       case "/api/script":
-        return await engine.newScript(body.name, body.description ?? "", body.harness ? parsePick(body.harness) : undefined);
+        return await engine.newScript(String(body.prompt ?? ""), body.harness ? parsePick(body.harness) : undefined);
       case "/api/script/files":
         return engine.packageFiles(q("id") ?? "");
       case "/api/script/file":

@@ -1,6 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 
 const MAX_HEIGHT = 120;
+
+/** For a text box whose Enter sends its form; Shift+Enter adds a line. */
+export function sendOnEnter(e: KeyboardEvent<HTMLTextAreaElement>) {
+  if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+  e.preventDefault();
+  e.currentTarget.form?.requestSubmit();
+}
 
 /** The text box of an ask bar: one line that grows with what you type. Enter sends, Shift+Enter adds a line. */
 export function AskInput({
@@ -50,12 +57,7 @@ export function AskInput({
       aria-label={label}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-          e.preventDefault();
-          e.currentTarget.form?.requestSubmit();
-        }
-      }}
+      onKeyDown={sendOnEnter}
     />
   );
 }
