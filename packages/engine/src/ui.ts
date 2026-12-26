@@ -28,7 +28,7 @@ export interface WindowPlace {
 
 /** What the shell needs to keep a window where the person put it: in the widgets panel, on top, on the taskbar. */
 export interface WidgetInfo {
-  /** The same for every run of the script, so its place is remembered: "<script id>|<window id>". */
+  /** The same for every run of the script, so its place is remembered: "<script id>|<window id>" (the id the script gave it, if any). */
   key: string;
   /** The script's name. */
   name: string;
@@ -81,7 +81,21 @@ interface Item {
   hidden?: boolean;
   /** How to open it again as it is now, for after an update. Set once it is open. */
   opening?: Opening;
+  /** A window its script gave an id: "<script id>|<id>". The next run that opens it takes it over. */
+  shared?: string;
+  /** What can't change while the window is open; when it differs, a shared window is opened anew. */
+  look?: string;
+  /** The view's calls the script hasn't answered yet. */
+  calls?: number[];
 }
+
+type WindowOpening = Extract<ToShell, { op: "window.open" }>;
+
+/** What a window is when its script doesn't say, for options that can change while it is open. */
+const WINDOW_DEFAULTS = { onTop: false, resizable: true, skipTaskbar: false, visible: true };
+
+/** How long a run that lost its window to a newer one gets to give up its hotkeys. */
+const LEAVE_MS = 2000;
 
 /** What the next engine needs to carry on with runs' windows, tray icons and hotkeys. */
 export interface UiNotes {
@@ -117,6 +131,10 @@ export class Ui {
   private replies = new Map<number, { resolve: (value: unknown) => void; reject: (e: Error) => void }>();
   /** Not from 1: the shell can still answer the engine before this one. */
   private nextReq = Date.now();
+  /** Shared windows being opened: one run at a time. */
+  private turns = new Map<string, Promise<unknown>>();
+  /** Scripts whose earlier run just lost a window to a newer one -> until when it may still have its hotkeys. */
+  private leaving = new Map<string, number>();
   private unanswered = new Set<UiNotes["unanswered"][number]>();
 
   constructor(private deps: UiDeps) {}
@@ -174,7 +192,7 @@ export class Ui {
       this.items.set(label, item);
       const reopened = this.reopen(label, item);
       // The script still waits to hear that this opened: the shell may have done it by now, or not.
-      const asked = notes.unanswered.find(({ run, cmd }) => cmd.op.endsWith(".open") && "id" in cmd && Ui.label(run, cmd.id) === label);
+      const asked = notes.unanswered.find(({ run, cmd }) => cmd.op.endsWith(".open") && "id" in cmd && run === item.run && cmd.id === item.id);
       if (asked) {
         unanswered.delete(asked);
         this.fromScript(asked.run, asked.id, asked.cmd, reopened.then(() => null));
@@ -235,36 +253,16 @@ export class Ui {
       this.deps.note?.(run, `Copied ${text.length === 1 ? "1 character" : `${text.length} characters`} to the clipboard.`);
       return null;
     }
-    const label = Ui.label(run, cmd.id);
-    const item = this.items.get(label);
+    // A window taken over from an earlier run keeps that run's label.
+    const [label, item] = [...this.items].find(([, i]) => i.run === run && i.id === cmd.id) ?? [Ui.label(run, cmd.id)];
     switch (cmd.op) {
       case "window.open": {
-        const s = this.deps.script(run);
-        if (!s) throw new Error("This run has ended.");
-        const { view, viewExport, html, url, state, theme, ...options } = cmd.options;
-        const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
-        const widget = { key: `${s.id}|${cmd.id}`, name: s.name, quiet: s.quiet };
-        const base = { label, run, widget, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
-        const name = `the window “${base.options.title}”`;
-        this.items.set(label, { run, id: cmd.id, kind: "window", state: state ?? null, name, title: base.options.title, hidden: base.options.visible === false });
-        try {
-          let opening: Opening;
-          if (url) {
-            if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
-            opening = { op: "window.open", req: 0, ...base, url };
-          } else {
-            const runtime = await this.deps.runtime();
-            const built = await buildView(view ?? html!, s.pkgDir, runtime, viewExport);
-            opening = { op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime };
-          }
-          await this.open(label, opening);
-        } catch (e) {
-          this.items.delete(label);
-          throw e;
-        }
-        this.deps.note?.(run, `Opened ${name}.`);
-        this.changed(run);
-        return null;
+        const { shared } = cmd.options;
+        const script = this.deps.script(run)?.id;
+        if (!shared || !script) return this.openWindow(run, cmd);
+        // Encoded: the shell reads the script from before the last "|".
+        const key = `${script}|${encodeURIComponent(shared)}`;
+        return this.inTurn(key, () => this.openWindow(run, cmd, key));
       }
       case "window.set": {
         if (!item) return null;
@@ -286,7 +284,10 @@ export class Ui {
         if (item) send({ op: "window.send", label, msg: { kind: "emit", name: cmd.name, data: cmd.data ?? null } });
         return null;
       case "window.reply":
-        if (item) send({ op: "window.send", label, msg: { kind: "reply", call: cmd.call, value: cmd.value ?? null, error: cmd.error } });
+        if (item) {
+          item.calls = item.calls?.filter((c) => c !== cmd.call);
+          send({ op: "window.send", label, msg: { kind: "reply", call: cmd.call, value: cmd.value ?? null, error: cmd.error } });
+        }
         return null;
       case "window.focus":
         if (item) {
@@ -334,7 +335,7 @@ export class Ui {
       case "hotkey.open": {
         this.items.set(label, { run, id: cmd.id, kind: "hotkey", name: `the hotkey ${cmd.keys}` });
         try {
-          await this.open(label, { op: "hotkey.open", req: 0, label, run, keys: String(cmd.keys) });
+          await this.openHotkey(label, { op: "hotkey.open", req: 0, label, run, keys: String(cmd.keys) });
         } catch (e) {
           this.items.delete(label);
           throw e;
@@ -351,6 +352,107 @@ export class Ui {
         return null;
     }
     throw new Error(`Unknown request "${(cmd as any).op}".`);
+  }
+
+  private async inTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const turn = (this.turns.get(key) ?? Promise.resolve()).then(fn);
+    const over = turn.catch(() => {});
+    this.turns.set(key, over);
+    try {
+      return await turn;
+    } finally {
+      if (this.turns.get(key) === over) this.turns.delete(key);
+    }
+  }
+
+  private async openWindow(run: string, cmd: Extract<UiCommand, { op: "window.open" }>, shared?: string) {
+    const s = this.deps.script(run);
+    if (!s) throw new Error("This run has ended.");
+    const { view, viewExport, html, url, state, theme, shared: _, ...options } = cmd.options;
+    const label = Ui.label(run, cmd.id);
+    const init = { state: state ?? null, theme: theme !== false, transparent: !!options.transparent, html: !!html };
+    const widget = { key: shared ?? `${s.id}|${cmd.id}`, name: s.name, quiet: s.quiet };
+    // The shell ends what a run opened along with it; a shared window can outlive its run.
+    const base = { label, run: shared ? label : run, widget, options: { title: s.name, size: [380, 480] as [number, number], ...options }, init };
+    const name = `the window “${base.options.title}”`;
+    const item: Item = { run, id: cmd.id, kind: "window", state: init.state, name, title: base.options.title, hidden: options.visible === false, shared };
+    this.items.set(label, item);
+    try {
+      let opening: WindowOpening;
+      let version = "";
+      if (url) {
+        if (!/^https?:\/\//i.test(url)) throw new Error(`A window's url must start with http:// or https:// (got "${url}").`);
+        opening = { op: "window.open", req: 0, ...base, url };
+      } else {
+        const runtime = await this.deps.runtime();
+        const built = await buildView(view ?? html!, s.pkgDir, runtime, viewExport);
+        version = built.version;
+        opening = { op: "window.open", req: 0, ...base, dir: built.dir, entry: built.entry, files: built.files, runtime };
+      }
+      // It ended while its view was built.
+      if (this.items.get(label) !== item) throw new Error("This run has ended.");
+      item.look = JSON.stringify([url, opening.dir, opening.entry, version, init.theme, init.transparent, options.frame !== false, !!options.runInBackground]);
+      const earlier = shared && [...this.items].find(([l, i]) => l !== label && i.shared === shared);
+      if (earlier) {
+        const [itsLabel, its] = earlier;
+        this.leaving.set(s.id, Date.now() + LEAVE_MS);
+        this.leave(its);
+        this.items.delete(itsLabel);
+        this.changed(its.run);
+        if (its.look === item.look) {
+          this.items.delete(label);
+          this.takeOver(itsLabel, its, item, opening);
+          return null;
+        }
+        // It shows something else now, which an open window can't change to.
+        this.shell!({ op: "window.close", label: itsLabel });
+      }
+      await this.open(label, opening);
+    } catch (e) {
+      if (this.items.get(label) === item) this.items.delete(label);
+      throw e;
+    }
+    this.deps.note?.(run, `Opened ${name}.`);
+    this.changed(run);
+    return null;
+  }
+
+  /** A newer run takes this window: for the run that had it, it is closed. */
+  private leave(item: Item) {
+    this.deps.note?.(item.run, `A newer run took over ${item.name}.`);
+    this.toRun(item.run, { id: item.id, kind: "closed" });
+  }
+
+  /** The open window goes on as `next`'s: only what its script asks for differently changes. */
+  private takeOver(label: string, had: Item, next: Item, opening: WindowOpening) {
+    const send = this.shell!;
+    const before: Record<string, unknown> = { ...WINDOW_DEFAULTS, ...(had.opening as WindowOpening).options };
+    // Where the person moved or sized it stays, unless the script itself now says otherwise.
+    const options = Object.fromEntries(Object.entries({ ...WINDOW_DEFAULTS, ...opening.options }).filter(([k, v]) => !Bun.deepEquals(v, before[k])));
+    const wanted = opening.options.visible !== false;
+    // Started by itself, it doesn't come forward, nor back if the person closed it to the background.
+    const forward = wanted && !opening.widget.quiet;
+    const hidden = forward ? false : options.visible === undefined ? !!had.hidden : !wanted;
+    this.items.set(label, { ...next, hidden, opening: { ...opening, label, run: label } });
+    for (const call of had.calls ?? []) send({ op: "window.send", label, msg: { kind: "reply", call, error: "The script was started again." } });
+    if (Object.keys(options).length) send({ op: "window.set", label, options });
+    send({ op: "window.send", label, msg: { kind: "state", state: next.state } });
+    if (forward) send({ op: "window.focus", label });
+    if (hidden && wanted) this.toRun(next.run, { id: next.id, kind: "hidden" });
+    this.deps.note?.(next.run, `Updated ${next.name}, open since an earlier run.`);
+    this.changed(next.run);
+  }
+
+  /** Opens a hotkey, waiting a moment for it if the run this one just took a window from may still have it. */
+  private async openHotkey(label: string, opening: Extract<ToShell, { op: "hotkey.open" }>) {
+    const until = this.leaving.get(this.deps.script(opening.run)?.id ?? "") ?? 0;
+    for (; ; await Bun.sleep(50)) {
+      try {
+        return await this.open(label, opening);
+      } catch (e) {
+        if (Date.now() > until || !this.items.has(label)) throw e;
+      }
+    }
   }
 
   /** A message from the shell. */
@@ -379,8 +481,10 @@ export class Ui {
     } else if (msg.t === "view") {
       const m = msg.msg;
       if (m.kind === "hello") this.shell?.({ op: "window.send", label: msg.label, msg: { kind: "state", state: item.state ?? null } });
-      else if (m.kind === "call") to({ id: item.id, kind: "call", call: Number(m.id), name: String(m.name), data: m.data ?? null });
-      else if (m.kind === "emit") to({ id: item.id, kind: "emit", name: String(m.name), data: m.data ?? null });
+      else if (m.kind === "call") {
+        (item.calls ??= []).push(Number(m.id));
+        to({ id: item.id, kind: "call", call: Number(m.id), name: String(m.name), data: m.data ?? null });
+      } else if (m.kind === "emit") to({ id: item.id, kind: "emit", name: String(m.name), data: m.data ?? null });
     } else if (msg.t === "tray") {
       to(msg.kind === "menu" ? { id: item.id, kind: "menu", item: Number(msg.item) } : { id: item.id, kind: "click" });
     } else if (msg.t === "hotkey") {
@@ -394,9 +498,15 @@ export class Ui {
     for (const [label, item] of this.items) {
       if (item.run !== run) continue;
       this.items.delete(label);
-      had = true;
+      if (item.shared) this.shell?.({ op: "window.close", label });
+      else had = true;
     }
     if (had) this.shell?.({ op: "cleanup", run });
+  }
+
+  /** The run shows a window that its script's next run takes over. */
+  sharesWindow(run: string) {
+    return [...this.items.values()].some((i) => i.run === run && i.shared && i.opening);
   }
 
   /** A run's windows, as the app lists them. */

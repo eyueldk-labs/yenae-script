@@ -16,6 +16,7 @@ export default defineScript({
     const clock = () => `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
     const win = await window({
       view: Timer,
+      id: "timer", // started again, it is the same window
       size: [260, 120],
       at: "top-right",
       onTop: true,

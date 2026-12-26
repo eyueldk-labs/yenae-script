@@ -111,6 +111,8 @@ export interface BuiltView {
   dir: string;
   entry: string;
   files: Record<string, string>;
+  /** Changes whenever what the window shows is built anew. */
+  version: string;
 }
 
 const building = new Map<string, Promise<BuiltView>>();
@@ -132,7 +134,8 @@ export function buildView(file: string, pkgDir: string, runtime: string, exportN
     const sources = sourceFiles(pkgDir, file);
     const stamp = JSON.stringify({ runtime: readFileSync(join(runtime, "version.txt"), "utf8"), sources: sources.map((f) => [f, statSync(f).mtimeMs, statSync(f).size]) });
     const stampFile = join(outdir, ".stamp");
-    const done: BuiltView = html ? { dir: dirname(file), entry: basename(file), files: { "_theme.css": join(outdir, "_theme.css") } } : { dir: outdir, entry: "index.html", files: {} };
+    const version = createHash("sha1").update(stamp).digest("hex");
+    const done: BuiltView = html ? { dir: dirname(file), entry: basename(file), files: { "_theme.css": join(outdir, "_theme.css") }, version } : { dir: outdir, entry: "index.html", files: {}, version };
     if (existsSync(stampFile) && readFileSync(stampFile, "utf8") === stamp) return done;
 
     rmSync(outdir, { recursive: true, force: true });
