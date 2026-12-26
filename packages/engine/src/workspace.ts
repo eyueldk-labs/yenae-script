@@ -31,6 +31,11 @@ photo-tools/
 - Add npm packages with \`bun add <pkg>\` inside the package. The app installs when package.json changes.
 - Every package depends on \`"@yenae/script": "file:../.yenae/sdk"\` (the app's SDK).
 - Scripts run with Bun from their package folder. The app shows scripts grouped by package.
+- **Renaming is safe.** The app shows a script's \`name\` and a package's \`displayName\` (package.json, any
+  text; without it, \`name\`), so change those to rename what people see. A script keeps its id, history,
+  schedule and settings. That also holds when you rename its file, its export or the package's folder:
+  move the folder whole, with its \`.yenae-id\` file, and change one of these at a time. Don't edit or
+  copy \`.yenae-id\`.
 
 ## Writing a script
 
@@ -368,14 +373,40 @@ export function writePackage(workspace: string, slug: string, scripts: { exportA
   writeFileSync(join(dir, "src", "index.ts"), `// The scripts in this package: each export is a script in Yenae Script.\n${lines.join("\n")}\n`);
 }
 
-/** A new script in a package of its own (a number is added if the name is taken). Returns its id. */
-export function createPackage(workspace: string, name: string, description: string): string {
-  const base = slugify(name.replace(/\.[mc]?[tj]sx?$/, ""));
-  if (!base) throw new Error("Give the script a name.");
+const LEAD_IN = new RegExp(
+  [
+    /^(?:(?:hi|hello|hey|please|pls|can you|could you|i want you to|i(?:'d| would) like you to)[\s,]+)*/,
+    /(?:(?:(?:make|create|write|build|give)(?: me)?|i (?:want|need)|i(?:'d| would) like) (?:an?|the) (?:\w+ )?(?:script|app|tool|program)\b\s*(?:(?:that|which|to|for|where)\b\s*)?(?:(?:can|will|should)\s+)?)?/,
+  ]
+    .map((r) => r.source)
+    .join(""),
+  "i",
+);
+const DANGLING = /^(?:a|an|the|my|your|and|or|but|to|of|in|on|at|for|from|with|by|as|into|every|each|all|that|which|then|when|if|it|is)$/i;
+
+/** A short working name for a script, cut from what it was asked to do. */
+export function nameFromPrompt(prompt: string): string {
+  const text = prompt.trim().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  const asked = text.replace(LEAD_IN, "") || text;
+  const phrase = asked.replace(/https?:\/\/(?:www\.)?([^\s/?#]+)\S*/gi, "$1").split(/[.!?;:,](?:\s|$)|[()\n]/)[0]!;
+  const words: string[] = [];
+  for (const word of phrase.split(" ").map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean)) {
+    if (words.length === 6 || [...words, word].join(" ").length > 40) break;
+    words.push(word);
+  }
+  while (words.length > 1 && DANGLING.test(words.at(-1)!)) words.pop();
+  // Text without spaces (or one very long word) is cut by length instead.
+  const name = words.join(" ") || [...phrase.replace(/^[^\p{L}\p{N}]+/u, "")].slice(0, 20).join("");
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : "New script";
+}
+
+/** A new script in a package of its own, named after its prompt (a number is added if the name is taken). Returns its id. */
+export function createPackage(workspace: string, prompt: string): string {
+  const name = nameFromPrompt(prompt);
+  const base = slugify(name) || "new-script";
   let slug = base;
   for (let n = 2; existsSync(insideWorkspace(workspace, slug)); n++) slug = `${base}-${n}`;
-  const title = name.trim().replace(/\.[mc]?[tj]sx?$/, "").replace(/[-_]+/g, " ");
-  writePackage(workspace, slug, [{ exportAs: "default", file: `${slug}.ts`, body: scriptTemplate(title.charAt(0).toUpperCase() + title.slice(1), description) }]);
+  writePackage(workspace, slug, [{ exportAs: "default", file: `${slug}.ts`, body: scriptTemplate(name, prompt.trim()) }]);
   return slug;
 }
 

@@ -7,6 +7,7 @@ import { AiConnect } from "./AiConnect";
 import { InstallNote } from "./Install";
 import { RemoteAccess } from "./Remote";
 
+import { sendOnEnter } from "./AskInput";
 import { AgentFields, rememberPick, savedPick } from "./AgentPicker";
 
 let openDialogs = 0;
@@ -95,22 +96,20 @@ export function NewScriptDialog({
   /** `written`: an agent is writing it (shown on the script's Changes). */
   onCreated: (id: string, written: boolean) => void;
 }) {
-  const [name, setName] = useState("");
   const [what, setWhat] = useState("");
   const [pick, setPick] = useState(savedPick(state.harnesses));
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const agent = pick && state.harnesses.find((h) => h.id === pick.harness);
-  // The file name follows the name unless the user typed one under "More options".
-  const fileName = name.trim();
+  const ready = !busy && (!agent || !!what.trim());
 
   const create = async () => {
+    if (!ready) return;
     setBusy(true);
     setErr(null);
     try {
       if (pick) rememberPick(pick);
-      // A package of its own, named after it.
-      const { id, run } = await api.newScript(fileName, what, pick);
+      const { id, run } = await api.newScript(what, pick);
       onCreated(id, !!run);
     } catch (e: any) {
       setErr(e.message);
@@ -128,10 +127,6 @@ export function NewScriptDialog({
         }}
       >
         <div className="field">
-          <label htmlFor="ns-name">Name</label>
-          <input id="ns-name" placeholder="e.g. Back up my notes" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-        </div>
-        <div className="field">
           <label htmlFor="ns-what">What should it do?</label>
           <textarea
             id="ns-what"
@@ -139,38 +134,86 @@ export function NewScriptDialog({
             placeholder="e.g. Copy my Notes folder to the backup drive and keep the last 10 copies."
             value={what}
             onChange={(e) => setWhat(e.target.value)}
+            onKeyDown={sendOnEnter}
+            autoFocus
           />
           {agent ? (
-            <div className="hint">AI writes it for you, right here. It takes a minute or two, and you can watch it work.</div>
+            <div className="hint">AI writes and names it for you, right here. It takes a minute or two, and you can watch it work.</div>
           ) : (
             state.harnesses.length === 0 && (
               <div className="hint">This makes an empty script. Install an AI coding agent such as Claude Code, Codex or Grok Build to have one written for you.</div>
             )
           )}
         </div>
-        <details className="more">
-          <summary>More options</summary>
-          <div className="form">
-            {state.harnesses.length > 0 && (
+        {state.harnesses.length > 0 && (
+          <details className="more">
+            <summary>More options</summary>
+            <div className="form">
               <AgentFields api={api} harnesses={state.harnesses} pick={pick} onChange={setPick} none="Nobody (I'll write it myself)" idPrefix="ns" />
-            )}
-          </div>
-        </details>
+            </div>
+          </details>
+        )}
         {err && (
           <div className="msg bad" role="alert">
             {err}
           </div>
         )}
         <div className="row wrap end dialog-actions">
-          {!busy && (!fileName || (!!agent && !what.trim())) && (
-            <span className="muted small grow">{!fileName ? "Add a name to continue." : "Say what it should do to continue."}</span>
-          )}
           <button type="button" className="ghost" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="primary" disabled={busy || !fileName || (!!agent && !what.trim())}>
+          <button type="submit" className="primary" disabled={!ready}>
             {agent ? <Sparkles size={15} aria-hidden /> : <Plus size={15} aria-hidden />}
             {busy ? "Creating…" : "Create script"}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+export function RenameDialog({ what, name, onClose, onRename }: { what: "script" | "package"; name: string; onClose: () => void; onRename: (name: string) => Promise<unknown> }) {
+  const [to, setTo] = useState(name);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    if (busy || !to.trim()) return;
+    if (to.trim() === name) return onClose();
+    setBusy(true);
+    setErr(null);
+    try {
+      await onRename(to);
+      onClose();
+    } catch (e: any) {
+      setErr(e.message);
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog title={`Rename ${what}`} onClose={onClose}>
+      <form
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <div className="field">
+          <label htmlFor="rename-to">Name</label>
+          <input id="rename-to" value={to} maxLength={80} onChange={(e) => setTo(e.target.value)} onFocus={(e) => e.target.select()} autoFocus />
+          <div className="hint">{what === "script" ? "Its history, schedule and settings stay." : "Its scripts keep their history, schedules and settings."}</div>
+        </div>
+        {err && (
+          <div className="msg bad" role="alert">
+            {err}
+          </div>
+        )}
+        <div className="row wrap end dialog-actions">
+          <button type="button" className="ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={busy || !to.trim()}>
+            {busy ? "Renaming…" : "Rename"}
           </button>
         </div>
       </form>

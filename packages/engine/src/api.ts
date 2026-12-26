@@ -102,12 +102,18 @@ export async function callApi(engine: Engine, { method, url, body, away }: ApiRe
         await engine.scanning;
         return engine.state();
       case "/api/script":
-        return await engine.newScript(body.name, body.description ?? "", body.harness ? parsePick(body.harness) : undefined);
+        return await engine.newScript(String(body.prompt ?? ""), body.harness ? parsePick(body.harness) : undefined);
       case "/api/script/files":
         return engine.packageFiles(q("id") ?? "");
       case "/api/script/file":
         if (method === "POST") return await engine.writeFile(body.script, String(body.path ?? ""), String(body.text ?? ""));
         return engine.readFile(q("id") ?? "", q("path") ?? "");
+      case "/api/script/rename":
+        await engine.renameScript(body.script, body.name);
+        return { ok: true };
+      case "/api/package/rename":
+        await engine.renamePackage(body.package, body.name);
+        return { ok: true };
       case "/api/script/delete":
         return { trash: await engine.deleteScript(body.script) };
       case "/api/script/restore":

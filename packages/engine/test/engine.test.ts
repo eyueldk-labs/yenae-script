@@ -198,7 +198,7 @@ test("delete takes a script out of its package (or the whole package when alone)
   expect(engine.store.schedules().find((s) => s.script === "p#tmpDel")?.enabled).toBe(true);
 
   // Alone in its package: the whole package goes, and comes back.
-  const { id: solo } = await engine.newScript("Solo one", "");
+  const { id: solo } = await engine.newScript("Solo one");
   const t2 = await engine.deleteScript(solo);
   expect(require("node:fs").existsSync(join(ws, solo))).toBe(false);
   expect(await engine.restoreScript(t2)).toBe(solo);

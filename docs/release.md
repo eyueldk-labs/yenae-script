@@ -17,7 +17,7 @@ Each release needs a higher version than the last. The notes show in the app onc
 
 The workflow:
 
-1. **gate** decides whether to release and which commit (always yes when started by hand or by tag).
+1. **gate** decides whether to release and which commit. However it starts, only a commit of `main` whose every check passed is released (`scripts/checks-passed.sh`); by hand or by tag it fails otherwise.
 2. **prepare** opens a draft release `v<version>` with the notes.
 3. **test** runs the type check and tests on Linux and Windows, next to the builds. If it fails, nothing is published.
 4. **build** makes the Windows `.exe` setup and the Linux `.AppImage` and `.deb`, signed for the updater, into the draft.

@@ -10,6 +10,7 @@ examples/workspace/**/node_modules/
 examples/workspace/**/bun.lock
 *.log
 .DS_Store
+examples/workspace/**/.yenae-id
 examples/workspace/.mcp.json
 examples/workspace/AGENTS.md
 examples/workspace/CLAUDE.md

@@ -13,7 +13,9 @@ import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
 import { openInEditor } from "./launch";
 import { AGENTS, type AgentPick, agentCommand, agentModels, detectAgents } from "./agents";
 import { aiClients, connectAiClient, ensureBridge, resyncAiClients } from "./ai-clients";
+import { idOfPlace } from "./identity";
 import { insideWorkspace, toPosix } from "./paths";
+import { cleanName, renamePackageFile, renameScriptFile } from "./rename";
 import { newRunId } from "./ids";
 import { listPackageFiles, readPackageFile, writePackageFile } from "./files";
 import type { RunSource, RunSummary } from "./db";
@@ -173,6 +175,7 @@ export class Engine {
 
   /** Turns a script's always-on on (starting it now) or off (stopping it). */
   setAlwaysOn(script: string, on: boolean, params: Record<string, unknown> = {}) {
+    script = this.idOf(script);
     if (on) {
       const s = this.script(script);
       if (s.error) throw new Error(`Can't run ${s.name}: ${s.error}`);
@@ -253,6 +256,7 @@ export class Engine {
   }
   /** Replaces a script's presets (names trimmed, kept unique, empty ones dropped). */
   setPresets(script: string, list: Preset[]) {
+    script = this.idOf(script);
     if (list?.length) this.script(script);
     const all = this.presets();
     const seen = new Set<string>();
@@ -288,6 +292,7 @@ export class Engine {
   }
 
   setStartup(script: string, on: boolean, params: Record<string, unknown> = {}) {
+    script = this.idOf(script);
     if (on) this.script(script);
     const v = this.readStartup();
     if (on) v.scripts[script] = params;
@@ -382,7 +387,12 @@ export class Engine {
     if (!existsSync(path)) return;
     try {
       const raw = JSON.parse(readFileSync(path, "utf8"));
-      const moved = Object.fromEntries(Object.entries(raw ?? {}).filter(([a, b]) => typeof a === "string" && typeof b === "string" && a !== b)) as Record<string, string>;
+      const moved = Object.fromEntries(
+        Object.entries(raw ?? {})
+          .filter(([a, b]) => typeof a === "string" && typeof b === "string")
+          .map(([a, b]) => [a, idOfPlace(this.store, this.settings.workspace, b as string)])
+          .filter(([a, b]) => a !== b),
+      ) as Record<string, string>;
       this.applyMoves(moved);
       const done = { ...(this.store.getValue("moved") as Record<string, string> | null), ...moved };
       this.store.setValue("moved", done);
@@ -400,6 +410,8 @@ export class Engine {
     for (const [from, dest] of entries) this.store.renameScript(from, dest);
     const st = this.readStartup();
     this.writeStartup({ ...st, scripts: Object.fromEntries(Object.entries(st.scripts).map(([k, v]) => [to(k), v])) });
+    const alwaysOn = this.readAlwaysOn();
+    if (Object.keys(alwaysOn).length) writeFileSync(this.alwaysOnPath, JSON.stringify(Object.fromEntries(Object.entries(alwaysOn).map(([k, v]) => [to(k), v])), null, 2));
     const presets = this.presets();
     if (Object.keys(presets).length) writeFileSync(this.presetsPath, JSON.stringify(Object.fromEntries(Object.entries(presets).map(([k, v]) => [to(k), v])), null, 2));
   }
@@ -416,10 +428,23 @@ export class Engine {
     return next;
   }
 
+  /** A script by its id, or by where it is now ("folder#export"), which differs once it was renamed. */
   script(id: string): ScriptInfo {
-    const s = this.scripts.find((x) => x.id === id || x.id === id.replace(/\\/g, "/"));
+    const posix = id.replace(/\\/g, "/");
+    const [folder, exp = "default"] = posix.split("#");
+    const project = this.projects.find((p) => p.folder === folder)?.id;
+    const s = this.scripts.find((x) => x.id === id || x.id === posix) ?? this.scripts.find((x) => x.project === project && x.export === exp);
     if (!s) throw new Error(`No script "${id}". Scripts live in <package>/scripts/.`);
     return s;
+  }
+
+  /** The id of a script given by its id or place; what's no longer there keeps what it was called. */
+  idOf(script: string) {
+    try {
+      return this.script(script).id;
+    } catch {
+      return script;
+    }
   }
 
   run(scriptId: string, params: Record<string, unknown>, source: RunSource, away = false) {
@@ -445,8 +470,7 @@ export class Engine {
   }
 
   setSchedule(script: string, every: string, params: Record<string, unknown>, enabled: boolean) {
-    this.script(script);
-    const row = this.scheduler.set(script, every, params, enabled);
+    const row = this.scheduler.set(this.script(script).id, every, params, enabled);
     for (const l of this.changeListeners) l();
     return row;
   }
@@ -516,6 +540,23 @@ export class Engine {
     return { error: this.scripts.find((x) => x.id === scriptId)?.error ?? null };
   }
 
+  /** Changes the name a script shows. Its id stays, so all the app keeps for it does too. */
+  async renameScript(scriptId: string, name: string) {
+    const to = cleanName(name);
+    const { script, project } = this.projectOf(scriptId);
+    if (to !== script.name) await renameScriptFile(script, project, to);
+    await this.rescan();
+  }
+
+  /** Changes the name a package shows. Its folder and id stay. */
+  async renamePackage(id: string, name: string) {
+    const to = cleanName(name);
+    const project = this.projects.find((p) => p.id === id);
+    if (!project) throw new Error(`No package "${id}".`);
+    if (to !== project.name) renamePackageFile(project, to);
+    await this.rescan();
+  }
+
   private get trashDir() {
     return join(this.settings.workspace, ".yenae", "trash");
   }
@@ -531,6 +572,7 @@ export class Engine {
    */
   async deleteScript(scriptId: string) {
     const script = this.script(scriptId);
+    scriptId = script.id;
     const project = this.projects.find((p) => p.id === script.project)!;
     const alone = this.scripts.filter((s) => s.project === script.project).length === 1;
     let removed: { file: string; line: string } | null = null;
@@ -559,7 +601,7 @@ export class Engine {
     mkdirSync(join(dir, "files"), { recursive: true });
     if (alone) renameSync(project.dir, join(dir, "files", "package"));
     else renameSync(script.file, join(dir, "files", "script"));
-    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: scriptId, project: project.id, removed, schedule, startup, alwaysOn, presets }, null, 2));
+    writeFileSync(join(dir, "meta.json"), JSON.stringify({ script: script.id, project: project.id, folder: project.folder, removed, schedule, startup, alwaysOn, presets }, null, 2));
     await this.rescan();
     return trashId;
   }
@@ -571,13 +613,15 @@ export class Engine {
     const meta = JSON.parse(readFileSync(join(dir, "meta.json"), "utf8")) as {
       script: string;
       project: string;
+      folder?: string;
       removed: { file: string; line: string } | null;
       schedule: ScheduleRow | null;
       startup?: Record<string, unknown> | null;
       alwaysOn?: Record<string, unknown> | null;
       presets?: Preset[];
     };
-    const pkgDir = insideWorkspace(this.settings.workspace, meta.project);
+    const project = meta.removed ? this.projects.find((p) => p.id === meta.project) : undefined;
+    const pkgDir = project?.dir ?? insideWorkspace(this.settings.workspace, meta.folder ?? meta.project);
     if (!meta.removed) {
       if (existsSync(pkgDir)) throw new Error("A package with that name exists again, so it can't be put back.");
       renameSync(join(dir, "files", "package"), pkgDir);
@@ -586,7 +630,7 @@ export class Engine {
       if (existsSync(target)) throw new Error("A file with that name exists again, so it can't be put back.");
       mkdirSync(dirname(target), { recursive: true });
       renameSync(join(dir, "files", "script"), target);
-      const entry = this.projects.find((p) => p.id === meta.project)?.entry;
+      const entry = project?.entry;
       if (entry) writeFileSync(entry, readFileSync(entry, "utf8").replace(/\n*$/, "\n") + meta.removed.line + "\n");
     }
     rmSync(dir, { recursive: true, force: true });
@@ -615,10 +659,12 @@ export class Engine {
   }
 
   /** A new script: a new package of its own, holding it (its id is the package's). */
-  async newScript(name: string, description: string, pick?: AgentPick) {
-    const id = createPackage(this.settings.workspace, name, description);
+  async newScript(prompt: string, pick?: AgentPick) {
+    const folder = createPackage(this.settings.workspace, prompt);
     await this.rescan();
-    const run = pick ? this.editWith(id, pick, description, true) : null;
+    const project = this.projects.find((p) => p.folder === folder);
+    const id = this.scripts.find((s) => s.project === project?.id)?.id ?? folder;
+    const run = pick ? this.editWith(id, pick, prompt, true) : null;
     return { id, run };
   }
 
@@ -710,6 +756,7 @@ Keep each script's behaviour the same. A page becomes a window with a view file;
    */
   editWith(scriptId: string, pick: AgentPick, instructions: string, isNew = false) {
     const script = this.script(scriptId);
+    scriptId = script.id;
     const task = instructions.trim() || "Improve this script.";
     const current = this.runs.agentOn(script.id);
     if (current) {
@@ -717,7 +764,7 @@ Keep each script's behaviour the same. A page becomes a window with a view file;
       return current.id;
     }
     const ws = this.settings.workspace;
-    const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${script.project}/ (written in ${toPosix(relative(ws, script.file))})`;
+    const where = `the ${script.export === "default" ? "default export" : `"${script.export}" export`} of the package ${this.projectOf(script.id).project.folder}/ (written in ${toPosix(relative(ws, script.file))})`;
     const runId = newRunId();
     const prompt = `You are working in a Yenae Script workspace (a folder of small TypeScript scripts). Read AGENTS.md first: it explains defineScript, the form fields, ask, show and windows.
 If the script uses the old API (field builders like text(), ask.text, show.table, page or actions), update it to the current one as described in "Updating old scripts" in AGENTS.md.
@@ -725,7 +772,7 @@ If the script uses the old API (field builders like text(), ask.text, show.table
 Task: ${task}
 
 The script is ${where}.
-${isNew ? "It holds a placeholder: replace it with the real script (keep the package layout)." : "Change it there."}
+${isNew ? "It holds a placeholder: replace it with the real script (keep the package layout). Its name and description are only cut from the task: write your own, with a name of two to four words that says what it does. Leave the package folder's name as it is." : "Change it there."}
 
 Keep it minimal: do exactly what was asked, plus only what the task clearly can't do without. No extra features, options or settings that weren't asked for.
 People want to run it right away, without setting anything up. Only add a form field for something that truly differs from run to run (like which folder), and give every field a sensible default so Run works straight away. Pick good values yourself instead of asking for them.

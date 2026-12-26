@@ -42,6 +42,8 @@ const ALLOWED: Record<string, "GET" | "POST" | "GET POST"> = {
   "/api/script": "POST",
   "/api/script/files": "GET",
   "/api/script/file": "GET POST",
+  "/api/script/rename": "POST",
+  "/api/package/rename": "POST",
   "/api/script/delete": "POST",
   "/api/script/restore": "POST",
   "/api/edit-with": "POST",

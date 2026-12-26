@@ -21,6 +21,8 @@ yenae-scripts/
 
 The app runs `bun install` in a package when its `package.json` changes. Scripts in an older layout (loose files, or packages with a `scripts/` folder and no entry) aren't read; the app offers to have your agent convert them, and the agent records old → new ids in `.yenae/moves.json` so history, schedules and presets follow.
 
+**Renaming:** a script's **Rename…** (in its "…" menu) changes the `name` in its code, and the pencil beside a package changes `displayName` in its `package.json`. The script's id stays the same, and history, schedules, presets and window places are filed under that id. The id also stays when you rename a package's folder, a script's file or its export yourself: each package folder holds its id in `.yenae-id`, and the app recognises a script by its export, name or file (`packages/engine/src/identity.ts`). A copied folder gets an id of its own.
+
 ```ts
 import { defineScript, ask, show } from "@yenae/script";
 
