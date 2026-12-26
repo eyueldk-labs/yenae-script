@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Eye, MessageCircleQuestion, Plus, RefreshCw, RotateCcw, Search, Settings, Sparkles, Undo2, X } from "lucide-react";
-import { Api, EngineError, connect, isTauri, type EngineStatus, type RunDetail, type RunEvent, type State } from "./api";
+import { Api, EngineError, NotAdded, connect, isRemote, isTauri, type EngineStatus, type RunDetail, type RunEvent, type ScriptWindow, type State } from "./api";
 import { missing, startValues } from "./Form";
-import { ConfirmDeleteDialog, NewScriptDialog, SettingsDialog, modalOpen } from "./Dialogs";
+import { ConfirmDeleteDialog, NewScriptDialog, RenameDialog, SettingsDialog, modalOpen } from "./Dialogs";
 import { EditScriptDialog } from "./EditScript";
 import { Home, attentionOf, packagesOf } from "./Home";
 import { Panel, type Opening } from "./Panel";
+import { ScriptWindowView, useOpenWindow } from "./ScriptWindow";
 import { agentOf, isLive } from "./fmt";
 import { store } from "./store";
 import { useRunFeedback } from "./feedback";
@@ -34,6 +35,7 @@ export function App() {
   const [opening, setOpening] = useState<Opening>({ key: 0 });
   const [dialog, setDialog] = useState<null | "new" | "settings">(null);
   const [editing, setEditing] = useState<{ id: string; text?: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ what: "script" | "package"; id: string } | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   // After deleting: "Deleted X · Undo", until dismissed or replaced.
   const [undo, setUndo] = useState<{ trash: string; name: string } | null>(null);
@@ -49,11 +51,13 @@ export function App() {
 
   // Set when the background engine couldn't start: why, its last words, and the log file.
   const [engineFail, setEngineFail] = useState<EngineStatus | null>(null);
+  // On another device that has to be added on the computer first: why, if an invite didn't work.
+  const [notAdded, setNotAdded] = useState<{ why: string } | null>(null);
   const [connectKey, setConnectKey] = useState(0);
   useEffect(() => {
     connect()
       .then((c) => setApi(new Api(c)))
-      .catch((e) => (e instanceof EngineError ? setEngineFail(e.status) : setError(e.message)));
+      .catch((e) => (e instanceof EngineError ? setEngineFail(e.status) : e instanceof NotAdded ? setNotAdded({ why: e.message }) : setError(e.message)));
   }, [connectKey]);
 
   // Relative times ("4 min ago", "next in 6 min") stay true while the window is left open.
@@ -111,7 +115,7 @@ export function App() {
             return { ...prev, [m.run.id]: { ...before, ...m.run, events } as RunDetail };
           });
           if (m.run.status === "waiting" && m.run.pendingAsk) setAnnounce(`Waiting for you: ${m.run.pendingAsk.request.message}`);
-        } else if (m.type === "event")
+        } else
           setRuns((prev) => {
             const r = prev[m.runId];
             if (!r) {
@@ -291,6 +295,14 @@ export function App() {
       requestAnimationFrame(() => (document.querySelector<HTMLElement>(was ? `[data-tile][data-id="${CSS.escape(was)}"]` : ".ai-btn") || search.current)?.focus({ preventScroll: true }));
   };
 
+  // On another device a script's window shows in this page; on the computer it is a real one.
+  const shown = useOpenWindow(api, runs);
+  const showWindow = (w: ScriptWindow) => {
+    if (!isRemote()) api?.showWindow(w.label).catch((e) => setError(e.message));
+    else if (w.url) window.open(w.url, "_blank", "noopener");
+    else shown.open(w.label);
+  };
+
   // Run from the catalog with the form's last values; a missing value opens the form instead.
   /** Runs a script with its last values; one that still needs input opens instead (from the tray: brought forward). */
   const quickRun = async (id: string, fromTray = false, preset?: number | null) => {
@@ -331,6 +343,17 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  if (notAdded) {
+    return (
+      <div className="center not-added">
+        <Logo />
+        <p>
+          <b>{notAdded.why || "This device isn't added yet."}</b>
+        </p>
+        <p className="muted">On your computer, open Yenae Script, then Settings, and choose “Add a device”. Scan the code it shows with this device.</p>
+      </div>
+    );
+  }
   if (error && !state) {
     return (
       <div className="center">
@@ -533,8 +556,11 @@ export function App() {
             onOpen={(id, focus, run) => open(id, { focus, run })}
             onRun={quickRun}
             onEdit={(id) => setEditing({ id })}
+            onRename={(id) => setRenaming({ what: "script", id })}
+            onRenamePackage={(id) => setRenaming({ what: "package", id })}
             onDelete={(id) => setDeleting(id)}
             onError={(e) => setError(e.message)}
+            onWindow={showWindow}
             query={query}
             onClearSearch={() => {
               setQuery("");
@@ -588,11 +614,15 @@ export function App() {
               hidden={chatOpen}
               onClose={close}
               onEdit={(text) => setEditing({ id: script.id, text })}
+              onRename={() => setRenaming({ what: "script", id: script.id })}
               onDelete={() => setDeleting(script.id)}
+              onWindow={showWindow}
             />
           )}
         </Side>
       )}
+
+      {shown.label && <ScriptWindowView key={shown.label} api={api} label={shown.label} title={shown.title} online={online} onBack={shown.back} />}
 
       {(undo || error) && (
         <div className="toasts">
@@ -645,6 +675,17 @@ export function App() {
             open(id, { tab: "changes" });
           }}
           onSaved={refresh}
+        />
+      )}
+      {renaming && (
+        <RenameDialog
+          what={renaming.what}
+          name={(renaming.what === "script" ? state.scripts : state.projects).find((x) => x.id === renaming.id)?.name ?? ""}
+          onClose={() => setRenaming(null)}
+          onRename={async (name) => {
+            await (renaming.what === "script" ? api.renameScript : api.renamePackage)(renaming.id, name);
+            await refresh();
+          }}
         />
       )}
       {deleting && (

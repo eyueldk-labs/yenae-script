@@ -8,3 +8,10 @@ export function openInEditor(workspace: string, file: string): boolean {
   Bun.spawn([code, workspace, "--goto", file], { stdio: ["ignore", "ignore", "ignore"], windowsHide: true } as any);
   return true;
 }
+
+/** Opens a web page in the person's browser. */
+export function openPage(url: string) {
+  if (!/^https?:\/\//.test(url)) throw new Error(`Not a web address: ${url}`);
+  const cmd = process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : process.platform === "darwin" ? ["open", url] : ["xdg-open", url];
+  Bun.spawn(cmd, { stdio: ["ignore", "ignore", "ignore"], windowsHide: true });
+}

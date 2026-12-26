@@ -3,7 +3,7 @@ import { AppWindow, ArrowDownToLine, Ellipsis, LayoutGrid, Maximize2, Minimize2,
 import { ScriptIcon } from "./icons";
 import { closePanel, drawIcon, openLauncher, pickWidget, putWidget, setWidgetIcon, setWidgetSmall, showWidget, useWidgets, widgetMenu, type Widget } from "./widgetState";
 
-/** The panel by the clock: a tab for each widget, and the picked one beside them. Its window lies over `.wp-room`. */
+/** The panel by the clock: a tab for each window scripts have open, and the picked one beside them. Its window lies over `.wp-room`. */
 export function WidgetsPanel() {
   const { widgets, picked, ready } = useWidgets();
   const now = widgets.find((w) => w.label === picked);
@@ -14,7 +14,7 @@ export function WidgetsPanel() {
   }, []);
   return (
     <div className="wp">
-      <nav className="wp-tabs" aria-label="Widgets">
+      <nav className="wp-tabs" aria-label="Windows">
         {widgets.map((w) => (
           <button key={w.label} className="wp-tab" aria-current={w === now || undefined} title={w.name} onClick={() => pickWidget(w.label)}>
             <span className="wp-tab-icon">
@@ -26,7 +26,7 @@ export function WidgetsPanel() {
         ))}
       </nav>
       <header className="wp-head">
-        <b className="grow wp-name">{now?.name ?? "Widgets"}</b>
+        <b className="grow wp-name">{now?.name ?? "Windows"}</b>
         {now?.spot === "panel" && (
           <>
             <button className="act open" onClick={() => putWidget(now.label, "top")}>
@@ -37,7 +37,7 @@ export function WidgetsPanel() {
         )}
       </header>
       <main className="wp-room">
-        {ready && !now && <Note text="No widgets yet. Run a script that has a window, and it shows up here." />}
+        {ready && !now && <Note text="No windows open. Run a script that has one, and it shows up here." />}
         {now && now.spot !== "panel" && <Elsewhere widget={now} />}
       </main>
       <footer className="wp-foot">

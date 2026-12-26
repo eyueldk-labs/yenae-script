@@ -198,6 +198,11 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .pack { min-width: 0; display: flex; flex-direction: column; }
 .pack > .tiles { flex: 1; }
 .pack-name { margin: 0 0 10px; font-size: 14px; font-weight: 650; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pack-head { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; min-height: 20px; }
+.pack-head .pack-name { margin: 0; min-width: 0; }
+.pack-head .ib { flex: none; min-width: 26px; min-height: 26px; margin: -3px 0; padding: 0; opacity: 0; }
+.pack:hover .pack-head .ib, .pack-head .ib:focus-visible { opacity: 1; }
+@media (hover: none) { .pack-head .ib { opacity: 1; } }
 .pack-name::first-letter { text-transform: uppercase; }
 /* Cards: an icon and the one thing to do now, the name, what it does, how it is doing,
    and at the bottom the script's windows. */
@@ -513,6 +518,14 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 .engine-log { max-width: min(640px, 100%); text-align: left; }
 
 /* Edit window: "describe a change" on top, the package's files and the editor under it. */
+.remote-title { font-weight: 500; }
+.remote-now:empty { display: none; }
+.remote-actions { margin-top: 4px; }
+.invite { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 4px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.qr { flex: none; width: 168px; height: 168px; border-radius: 8px; }
+.invite-steps { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.invite-steps ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.not-added { max-width: 420px; margin: 0 auto; padding: 0 24px; text-align: center; }
 .dialog.wide { max-width: 980px; }
 .ask-bar.edit-ask { margin: 0 0 12px; }
 .edit-note { margin: -4px 0 12px; }
@@ -716,3 +729,16 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 .wh-bar .ib { min-width: 30px; min-height: 30px; }
 :is(.wp, .wh) .glyph { display: grid; place-items: center; flex: none; background: var(--hue); color: #fff; }
 .wp-tab:not([aria-current]):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+
+/* A script's window on another device: over the launcher, at its own size where there is room. */
+.sw-back { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgb(15 22 45 / 0.4); }
+.sw { display: flex; flex-direction: column; width: min(calc(var(--w) + 2px), calc(100vw - 48px)); height: min(calc(var(--h) + 46px), calc(100dvh - 48px)); min-width: 280px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+.sw:focus { outline: none; }
+.sw-bar { flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 5px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.sw-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-frame { flex: 1; min-height: 0; width: 100%; height: 100%; border: 0; background: var(--bg); }
+@media (prefers-color-scheme: dark) { .sw-back { background: rgb(0 0 0 / 0.6); } }
+@media (max-width: 760px) {
+  .sw { width: 100%; height: 100%; border: 0; border-radius: 0; }
+  .sw-own { display: none; }
+}

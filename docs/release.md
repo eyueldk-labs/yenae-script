@@ -9,7 +9,7 @@ The workflow is [`.github/workflows/release.yml`](../.github/workflows/release.y
 
 ## Make a release
 
-- **By itself (the usual way):** once every check on a new main commit is green (`ci`, and `shell` and `update` when they ran), the release workflow starts on that exact commit. The version is the last release plus one patch (0.7.1 → 0.7.2) and the notes are the commit titles since then, leaving out housekeeping (`chore:`, `ci:`, `docs:` and the like). A red check, a commit that main has already moved past, a commit already released, or changes only to CI or docs (`.github/`, `docs/`, `site/`, `*.md`) are skipped. Docs-only changes don't run the checks, so they don't release.
+- **By itself (the usual way):** once every check on a new main commit is green (`ci`, and `shell`, `update` and `remote` when they ran), the release workflow starts on that exact commit. The version is the last release plus one patch (0.7.1 → 0.7.2) and the notes are the commit titles since then, leaving out housekeeping (`chore:`, `ci:`, `docs:` and the like). A red check, a commit that main has already moved past, a commit already released, or changes only to CI or docs (`.github/`, `docs/`, `site/`, `*.md`) are skipped. Docs-only changes don't run the checks, so they don't release.
 - **From GitHub, for a bigger version or hand-written notes:** Actions → release → Run workflow. Type the new version (e.g. `0.8.0`) and what's new in plain words, lines separated by `|` (e.g. `Faster start | Clearer error messages`). Left empty, the version is the last plus one patch and the notes are the commit titles.
 - **With a tag:** `git tag v0.2.0` then `git push origin v0.2.0` (notes from commit titles).
 
@@ -17,7 +17,7 @@ Each release needs a higher version than the last. The notes show in the app onc
 
 The workflow:
 
-1. **gate** decides whether to release and which commit (always yes when started by hand or by tag).
+1. **gate** decides whether to release and which commit. However it starts, only a commit of `main` whose every check passed is released (`scripts/checks-passed.sh`); by hand or by tag it fails otherwise.
 2. **prepare** opens a draft release `v<version>` with the notes.
 3. **test** runs the type check and tests on Linux and Windows, next to the builds. If it fails, nothing is published.
 4. **build** makes the Windows `.exe` setup and the Linux `.AppImage` and `.deb`, signed for the updater, into the draft.
@@ -41,6 +41,12 @@ If a new version's engine or window doesn't start, the app goes back to the vers
 ### Keep full updates rare
 
 A full update closes the app for a moment, so a change to the shell should be worth it. The `ci` check warns on a pull request that makes the next release a full one. Dependabot opens only security updates for the shell; when a change needs the installer anyway, run `cargo update` in `apps/desktop/src-tauri` and bring the routine ones along.
+
+Waiting for the next full update: the shell still says "Widgets" where the app now says "Windows" (the Linux tray menu in `lib.rs`, "Move to the widgets panel" and the panel's title in `widgets.rs`).
+
+### The remote-access helper
+
+It isn't in the app: the engine downloads it from the release `remote-<id>` when someone turns remote access on. `packages/engine/src/remote-helper.json` holds the id and fingerprints, and the release workflow makes that release when it isn't there yet. After changing anything in `remote/`, run `bun scripts/remote-helper.ts out` and commit the JSON; the `remote` check fails otherwise. Don't delete old `remote-` releases: installed apps still point at them.
 
 ### Testing updates
 

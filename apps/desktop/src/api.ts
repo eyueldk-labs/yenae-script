@@ -70,8 +70,24 @@ export interface RunSummary {
   endedAt: number | null;
   pendingAsk?: { id: number; request: AskRequest } | null;
   /** A running script's windows (hidden: closed by the person, still there to bring back). */
-  windows?: { label: string; title: string; hidden?: boolean }[];
+  windows?: ScriptWindow[];
 }
+
+/** One of a running script's windows. */
+export interface ScriptWindow {
+  label: string;
+  title: string;
+  hidden?: boolean;
+  /** Opened from another device: not on the computer's screen yet. */
+  away?: boolean;
+  /** It shows this web address. */
+  url?: string;
+}
+
+/** How another device shows a script's window: its page and the ticket its messages carry, or a web address. */
+export type WindowPage = { title: string; size?: [number, number] } & ({ src: string; ticket: string } | { url: string });
+/** A message to or from a script's window (the engine's ui.ts names them). */
+export type WindowMsg = { kind: string; [key: string]: unknown };
 
 export type AskRequest =
   | { kind: "text"; message: string; default?: string; secret?: boolean; multiline?: boolean; placeholder?: string }
@@ -125,7 +141,25 @@ export interface State {
 export type ServerMsg =
   | { type: "state" }
   | { type: "run"; run: RunSummary }
-  | { type: "event"; runId: string; event: RunEvent };
+  | { type: "event"; runId: string; event: RunEvent }
+  | { type: "window"; label: string; msg: WindowMsg };
+
+/** Opening the app from the person's other devices (see the engine's remote.ts). */
+export interface Remote {
+  on: boolean;
+  status:
+    | { step: "off" | "getting" | "starting" }
+    | { step: "signIn" | "approve" | "https"; url: string }
+    | { step: "on"; address: string }
+    | { step: "error"; message: string };
+  devices: { id: string; name: string; addedAt: number; seenAt: number }[];
+}
+
+/** This is another device's browser: the engine's gate marks the page it serves. */
+export const isRemote = () => !!document.querySelector('meta[name="yenae-remote"]');
+
+/** This device has to be added on the computer first. */
+export class NotAdded extends Error {}
 
 export const isTauri = () => "__TAURI_INTERNALS__" in window;
 
@@ -134,7 +168,7 @@ export interface Conn {
   token: string;
 }
 
-/** In the app, ask Tauri where the engine is. In a browser (dev), read ?engine=&token=. */
+/** In the app, ask Tauri where the engine is. On another device, it is where the page came from. In a browser (dev), read ?engine=&token=. */
 export async function connect(): Promise<Conn> {
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -147,6 +181,17 @@ export async function connect(): Promise<Conn> {
       if (st?.failed) throw new EngineError(st);
       await new Promise((r) => setTimeout(r, 250));
     }
+  }
+  if (isRemote()) {
+    // Opened with an invite: it is used up here, and the browser keeps this device's key.
+    const code = /^#add=(.+)$/.exec(location.hash)?.[1];
+    if (code) {
+      history.replaceState(null, "", "/");
+      const res = await fetch("/remote/add", { method: "POST", body: JSON.stringify({ code }) });
+      // Opening a used invite again on a device that was added is fine.
+      if (!res.ok && (await fetch("/api/state")).status === 401) throw new NotAdded((await res.json().catch(() => ({}))).error);
+    } else if ((await fetch("/api/state")).status === 401) throw new NotAdded();
+    return { base: location.origin, token: "" };
   }
   const q = new URLSearchParams(location.search);
   const token = q.get("token") ?? localStorage.getItem("yenae.token") ?? "";
@@ -170,6 +215,12 @@ export class EngineError extends Error {
 }
 
 export class Api {
+  private socket: WebSocket | null = null;
+  private windows = new Map<string, (msg: WindowMsg) => void>();
+  /** Runs started from this page. */
+  readonly started = new Set<string>();
+  private startedListener?: () => void;
+
   constructor(private conn: Conn) {}
 
   get token() {
@@ -181,12 +232,12 @@ export class Api {
     try {
       res = await fetch(this.conn.base + path, {
         method: body === undefined ? "GET" : "POST",
-        headers: { authorization: `Bearer ${this.conn.token}`, "content-type": "application/json" },
+        headers: { ...(this.conn.token && { authorization: `Bearer ${this.conn.token}` }), "content-type": "application/json" },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
       // fetch only says "Failed to fetch"; the cause is almost always the engine being down.
-      throw new Error("The engine isn't responding.");
+      throw new Error(isRemote() ? "Can't reach your computer. Is it on, and is Tailscale connected on this device?" : "The engine isn't responding.");
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
@@ -195,12 +246,39 @@ export class Api {
 
   state = () => this.req<State>("/api/state");
   rescan = () => this.req<State>("/api/rescan", {});
-  run = (script: string, params: Record<string, unknown>) => this.req<{ id: string }>("/api/run", { script, params });
+  run = async (script: string, params: Record<string, unknown>) => {
+    const run = await this.req<{ id: string }>("/api/run", { script, params });
+    this.started.add(run.id);
+    this.startedListener?.();
+    return run;
+  };
+  /** Hears that a run was started from this page. Returns a function that stops it. */
+  onStarted(fn: () => void) {
+    this.startedListener = fn;
+    return () => {
+      if (this.startedListener === fn) this.startedListener = undefined;
+    };
+  }
   runs = (script: string) => this.req<RunSummary[]>(`/api/runs?script=${encodeURIComponent(script)}&limit=50`);
   getRun = (id: string) => this.req<RunDetail>(`/api/run/get?id=${encodeURIComponent(id)}`);
   stop = (run: string) => this.req("/api/run/stop", { run });
   /** Brings a running script's window forward (shows it if it was hidden). */
   showWindow = (label: string) => this.req("/api/window/show", { label });
+  /** What to show for a script's window on another device. */
+  window = (label: string) => this.req<WindowPage>(`/remote/window?label=${encodeURIComponent(label)}`);
+  /** Says something for a script's window shown here. False without a connection. */
+  tellWindow(label: string, msg: WindowMsg) {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify({ label, msg }));
+    return true;
+  }
+  /** Hears what the engine has for a script's window shown here. Returns a function that stops it. */
+  onWindow(label: string, fn: (msg: WindowMsg) => void) {
+    this.windows.set(label, fn);
+    return () => {
+      if (this.windows.get(label) === fn) this.windows.delete(label);
+    };
+  }
   answer = (run: string, id: number, value: unknown) => this.req("/api/run/answer", { run, id, value });
   /** Tells an agent something while it works (to steer it). */
   say = (run: string, message: string) => this.req("/api/run/say", { run, message });
@@ -212,14 +290,17 @@ export class Api {
     this.req<{ run: string; conversation: string }>("/api/chat", { harness, message, conversation });
   /** Has the agent convert scripts in an older layout (in the chat). */
   updateScripts = (harness: AgentPick) => this.req<{ run: string; conversation: string }>("/api/update-scripts", { harness });
-  /** Creates a script (in a package of its own); with an agent, it starts writing it (`run` is that agent's run). */
-  newScript = (name: string, description: string, harness?: AgentPick | null) =>
-    this.req<{ id: string; run: string | null }>("/api/script", { name, description, harness });
+  /** Creates a script (in a package of its own, named from the prompt); with an agent, it starts writing it (`run` is that agent's run). */
+  newScript = (prompt: string, harness?: AgentPick | null) =>
+    this.req<{ id: string; run: string | null }>("/api/script", { prompt, harness });
   /** Has an agent change a script, in the background; returns the agent's run. */
   editWith = (script: string, harness: AgentPick, instructions: string) =>
     this.req<{ run: string }>("/api/edit-with", { script, harness, instructions });
   /** The models an agent offers, with their effort levels. */
   agentModels = (harness: string) => this.req<AgentModel[]>(`/api/agent-models?harness=${encodeURIComponent(harness)}`);
+  /** Changes the name shown; history, schedule and settings stay. */
+  renameScript = (script: string, name: string) => this.req("/api/script/rename", { script, name });
+  renamePackage = (id: string, name: string) => this.req("/api/package/rename", { package: id, name });
   /** Moves a script to the trash; `trash` restores it. */
   deleteScript = (script: string) => this.req<{ trash: string }>("/api/script/delete", { script });
   restoreScript = (trash: string) => this.req<{ id: string }>("/api/script/restore", { trash });
@@ -233,6 +314,17 @@ export class Api {
   writeFile = (script: string, path: string, text: string) => this.req<{ error: string | null }>("/api/script/file", { script, path, text });
   aiClients = () => this.req<import("./AiConnect").AiClient[]>("/api/ai");
   connectAi = (id: string) => this.req<import("./AiConnect").AiClient[]>("/api/ai/connect", { id });
+  remote = () => this.req<Remote>("/api/remote");
+  setRemote = (on: boolean) => this.req<Remote>("/api/remote", { on });
+  /** Opens the Tailscale page that is waiting for the person. */
+  openRemotePage = () => this.req("/api/remote/open", {});
+  /** An address that adds the device opening it. */
+  invite = () => this.req<{ url: string; until: number }>("/api/remote/invite", {});
+  cancelInvite = () => this.req<Remote>("/api/remote/cancel-invite", {});
+  removeDevice = (device: string) => this.req<Remote>("/api/remote/remove", { device });
+  signOutRemote = () => this.req<Remote>("/api/remote/sign-out", {});
+  /** Takes this device off (on another device). */
+  leave = () => this.req("/remote/leave", {});
   /** In VS Code or Cursor if installed, else the system's default app for .ts files. */
   open = async (script: string) => {
     const r = await this.req<{ path: string; editor: boolean }>("/api/open", { script });
@@ -247,14 +339,19 @@ export class Api {
   setStartup = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/startup", { script, on, params });
   setAlwaysOn = (script: string, on: boolean, params: Record<string, unknown>) => this.req("/api/always-on", { script, on, params });
 
-  listen(onMsg: (m: ServerMsg) => void, onStatus: (up: boolean) => void) {
-    let ws: WebSocket | null = null;
+  listen(onMsg: (m: Exclude<ServerMsg, { type: "window" }>) => void, onStatus: (up: boolean) => void) {
     let closed = false;
     const open = () => {
-      ws = new WebSocket(`${this.conn.base.replace(/^http/, "ws")}/ws?token=${this.conn.token}`);
+      const ws = (this.socket = new WebSocket(`${this.conn.base.replace(/^http/, "ws")}/ws${this.conn.token && `?token=${this.conn.token}`}`));
       ws.onopen = () => onStatus(true);
-      ws.onmessage = (e) => onMsg(JSON.parse(e.data));
-      ws.onclose = () => {
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data) as ServerMsg;
+        if (m.type === "window") this.windows.get(m.label)?.(m.msg);
+        else onMsg(m);
+      };
+      ws.onclose = (e) => {
+        // This device was removed on the computer: loading again says so.
+        if (e.code === 4401) return location.reload();
         onStatus(false);
         if (!closed) setTimeout(open, 1000);
       };
@@ -262,7 +359,7 @@ export class Api {
     open();
     return () => {
       closed = true;
-      ws?.close();
+      this.socket?.close();
     };
   }
 }

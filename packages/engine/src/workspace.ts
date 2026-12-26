@@ -31,6 +31,11 @@ photo-tools/
 - Add npm packages with \`bun add <pkg>\` inside the package. The app installs when package.json changes.
 - Every package depends on \`"@yenae/script": "file:../.yenae/sdk"\` (the app's SDK).
 - Scripts run with Bun from their package folder. The app shows scripts grouped by package.
+- **Renaming is safe.** The app shows a script's \`name\` and a package's \`displayName\` (package.json, any
+  text; without it, \`name\`), so change those to rename what people see. A script keeps its id, history,
+  schedule and settings. That also holds when you rename its file, its export or the package's folder:
+  move the folder whole, with its \`.yenae-id\` file, and change one of these at a time. Don't edit or
+  copy \`.yenae-id\`.
 
 ## Writing a script
 
@@ -115,6 +120,7 @@ export default defineScript({
     let left = 25 * 60;
     let paused = false;
     const win = await window({
+      id: "timer",                     // started again, the script updates this window
       view: Timer,                     // the component (or its path "./timer.tsx", or html: "./page.html", or url)
       size: [240, 120], at: "top-right", onTop: true,
       state: { left, paused },         // what the view sees
@@ -150,15 +156,25 @@ export default function Timer() {
 }
 \`\`\`
 
-- \`window\` options: \`view\` (a component imported from a .tsx file, or its path) | \`html\` | \`url\`, \`id\` (same id = same window), \`title\`, \`size\`, \`minSize\`,
+- \`window\` options: \`view\` (a component imported from a .tsx file, or its path) | \`html\` | \`url\`, \`id\` (see below), \`title\`, \`size\`, \`minSize\`,
   \`at\` (\`"center"\`, \`"top-left"\`, \`"top-right"\`, \`"bottom-left"\`, \`"bottom-right"\`, \`"cursor"\` or \`{ x, y }\`),
   \`frame: false\` (no title bar; mark a drag area with \`data-drag\` or \`<DragArea>\`), \`transparent\`, \`onTop\`,
   \`resizable\`, \`skipTaskbar\`, \`visible: false\` (open hidden),
   \`runInBackground: true\` (closing only hides it and the script runs on in the background; the person reopens it from the app), \`theme: false\` (no app styles), \`state\`, \`api\`, \`onClose\`.
-- **Widgets**: the person can move any script's window into the widgets panel (a click on the app's
-  tray icon), keep it on top of other windows, or give it a taskbar button; the app remembers where.
-  Nothing to do for it, but a view looks best there when it fills its window at any size
-  (\`className="h-full"\`). Kept on top it can shrink to its title, so put what matters there as it
+- **One window, however often it is started**: give a window an \`id\` (\`window({ id: "weather", … })\`) and the
+  script always has just one. If the script is started again (by the person, its schedule or a tool) while that
+  window is open, the new run updates it where it is instead of opening another: it sets the new title and \`state\`,
+  and its \`api\` answers from then on. For the earlier run the window counts as closed (\`win.closed\` resolves), so
+  let it end there. Do this for most windows, like a status, a timer or a list; leave \`id\` out when each run should
+  get a window of its own, or put what differs in it (\`id: params.city\`). What the view keeps itself
+  (\`useState\`, typed text) stays, so show results from \`state\`. A scheduled run updates it without
+  bringing it to the front. In the same run, opening it again (say, from a hotkey) also gives the same window.
+- **One window, many places**: the person can move any script's window into the windows panel (a click on
+  the app's tray icon), keep it on top of other windows, give it a taskbar button, or open it in a browser on
+  their phone or another computer, also while it is open here. Nothing to do for it, but make a view that
+  fills its window at any size (\`className="h-full"\`) and also works 360 pixels wide, by touch.
+  Keep what matters in the script (\`state\`), not in \`localStorage\`: a browser elsewhere starts without it.
+  A \`url\` window opens there as a normal web page; one on \`localhost\` only works on this computer. Kept on top it can shrink to its title, so put what matters there as it
   changes: \`win.set({ title: "24:59", state })\`.
 - The handle: \`win.set({...})\`, \`win.focus()\`, \`win.emit(name, data)\`, \`win.on(name, fn)\`, \`win.close()\`, \`win.closed\`.
 - In the view, \`useScript()\` gives \`state\`, \`api\` (each call returns a promise of the script's result),
@@ -357,14 +373,40 @@ export function writePackage(workspace: string, slug: string, scripts: { exportA
   writeFileSync(join(dir, "src", "index.ts"), `// The scripts in this package: each export is a script in Yenae Script.\n${lines.join("\n")}\n`);
 }
 
-/** A new script in a package of its own (a number is added if the name is taken). Returns its id. */
-export function createPackage(workspace: string, name: string, description: string): string {
-  const base = slugify(name.replace(/\.[mc]?[tj]sx?$/, ""));
-  if (!base) throw new Error("Give the script a name.");
+const LEAD_IN = new RegExp(
+  [
+    /^(?:(?:hi|hello|hey|please|pls|can you|could you|i want you to|i(?:'d| would) like you to)[\s,]+)*/,
+    /(?:(?:(?:make|create|write|build|give)(?: me)?|i (?:want|need)|i(?:'d| would) like) (?:an?|the) (?:\w+ )?(?:script|app|tool|program)\b\s*(?:(?:that|which|to|for|where)\b\s*)?(?:(?:can|will|should)\s+)?)?/,
+  ]
+    .map((r) => r.source)
+    .join(""),
+  "i",
+);
+const DANGLING = /^(?:a|an|the|my|your|and|or|but|to|of|in|on|at|for|from|with|by|as|into|every|each|all|that|which|then|when|if|it|is)$/i;
+
+/** A short working name for a script, cut from what it was asked to do. */
+export function nameFromPrompt(prompt: string): string {
+  const text = prompt.trim().replace(/[\u2018\u2019]/g, "'").replace(/\s+/g, " ");
+  const asked = text.replace(LEAD_IN, "") || text;
+  const phrase = asked.replace(/https?:\/\/(?:www\.)?([^\s/?#]+)\S*/gi, "$1").split(/[.!?;:,](?:\s|$)|[()\n]/)[0]!;
+  const words: string[] = [];
+  for (const word of phrase.split(" ").map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean)) {
+    if (words.length === 6 || [...words, word].join(" ").length > 40) break;
+    words.push(word);
+  }
+  while (words.length > 1 && DANGLING.test(words.at(-1)!)) words.pop();
+  // Text without spaces (or one very long word) is cut by length instead.
+  const name = words.join(" ") || [...phrase.replace(/^[^\p{L}\p{N}]+/u, "")].slice(0, 20).join("");
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : "New script";
+}
+
+/** A new script in a package of its own, named after its prompt (a number is added if the name is taken). Returns its id. */
+export function createPackage(workspace: string, prompt: string): string {
+  const name = nameFromPrompt(prompt);
+  const base = slugify(name) || "new-script";
   let slug = base;
   for (let n = 2; existsSync(insideWorkspace(workspace, slug)); n++) slug = `${base}-${n}`;
-  const title = name.trim().replace(/\.[mc]?[tj]sx?$/, "").replace(/[-_]+/g, " ");
-  writePackage(workspace, slug, [{ exportAs: "default", file: `${slug}.ts`, body: scriptTemplate(title.charAt(0).toUpperCase() + title.slice(1), description) }]);
+  writePackage(workspace, slug, [{ exportAs: "default", file: `${slug}.ts`, body: scriptTemplate(name, prompt.trim()) }]);
   return slug;
 }
 

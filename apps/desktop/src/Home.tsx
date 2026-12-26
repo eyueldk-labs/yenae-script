@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, MessageCircleQuestion, Pencil, Play, Settings2, Square, Trash2 } from "lucide-react";
-import type { Api, ParamSpec, RunDetail, RunSummary, Script, State } from "./api";
+import { AppWindow, ArrowUpRight, Clock, Ellipsis, ExternalLink, Eye, FileCode, FolderOpen, MessageCircleQuestion, Pencil, Play, Settings2, Square, TextCursorInput, Trash2 } from "lucide-react";
+import { isRemote, type Api, type ParamSpec, type RunDetail, type RunSummary, type Script, type ScriptWindow, type State } from "./api";
 import { Glyph, hueOf } from "./icons";
 import { Menu, type MenuEntry } from "./Menu";
 import { fmtValue, labelOf, missing, splitUnit, startValues } from "./Form";
@@ -40,8 +40,11 @@ export function Home({
   onOpen,
   onRun,
   onEdit,
+  onRename,
+  onRenamePackage,
   onDelete,
   onError,
+  onWindow,
   query,
   onClearSearch,
 }: {
@@ -52,8 +55,12 @@ export function Home({
   onOpen: (id: string, focus: boolean, run?: string) => void;
   onRun: (id: string) => void;
   onEdit: (id: string) => void;
+  onRename: (id: string) => void;
+  onRenamePackage: (id: string) => void;
   onDelete: (id: string) => void;
   onError: (e: Error) => void;
+  /** Shows one of a script's windows. */
+  onWindow: (w: ScriptWindow) => void;
   query: string;
   onClearSearch: () => void;
 }) {
@@ -90,11 +97,17 @@ export function Home({
       { label: "Open", icon: ExternalLink, onSelect: () => onOpen(id, true) },
       { label: state.lastRuns[id] ? "Run again" : "Run", icon: Play, hint: Object.keys(s.params).length ? "same values" : "", onSelect: () => onRun(id), disabled: !!s.error },
       { label: "Edit…", icon: Pencil, onSelect: () => onEdit(id) },
+      { label: "Rename…", icon: TextCursorInput, onSelect: () => onRename(id), disabled: !!s.error },
       "separator",
-      { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(id).catch(() => {}) },
-      { heading: "For developers" },
-      { label: "Open file", icon: FileCode, onSelect: () => api.open(id).catch(() => {}) },
-      "separator",
+      // These open on the computer itself.
+      ...(isRemote()
+        ? []
+        : ([
+            { label: "Show in folder", icon: FolderOpen, onSelect: () => api.reveal(id).catch(() => {}) },
+            { heading: "For developers" },
+            { label: "Open file", icon: FileCode, onSelect: () => api.open(id).catch(() => {}) },
+            "separator",
+          ] satisfies MenuEntry[])),
       { label: "Delete…", icon: Trash2, danger: true, onSelect: () => onDelete(id) },
     ];
   };
@@ -173,7 +186,7 @@ export function Home({
           <ul className="card-windows" aria-label={`Windows of ${s.name}`}>
             {live.windows.map((w) => (
               <li key={w.label}>
-                <WindowButton window={w} onShow={() => api.showWindow(w.label).catch(onError)} />
+                <WindowButton window={w} onShow={() => onWindow(w)} />
               </li>
             ))}
           </ul>
@@ -256,7 +269,14 @@ export function Home({
             const span = p.id === "@on" ? cols : Math.min(p.scripts.length, cols);
             return (
               <section key={p.id} className="pack" aria-label={p.name} style={{ gridColumn: `span ${span}` }}>
-                <h2 className="pack-name">{p.name}</h2>
+                <div className="pack-head">
+                  <h2 className="pack-name">{p.name}</h2>
+                  {!p.id.startsWith("@") && (
+                    <button className="ib" title="Rename package" aria-label={`Rename the package ${p.name}`} onClick={() => onRenamePackage(p.id)}>
+                      <Pencil size={14} aria-hidden />
+                    </button>
+                  )}
+                </div>
                 <div className="tiles" data-tiles style={{ gridTemplateColumns: `repeat(${span}, minmax(0, 1fr))` }}>
                   {p.scripts.map((s) => card(s.id, "home"))}
                 </div>
@@ -303,12 +323,17 @@ function useOnNow(state: State, runs: Record<string, RunDetail>) {
 }
 
 /** One of a script's windows: click to bring it to the front (or back, if it was hidden). */
-export function WindowButton({ window: w, onShow }: { window: { title: string; hidden?: boolean }; onShow: () => void }) {
+export function WindowButton({ window: w, onShow }: { window: ScriptWindow; onShow: () => void }) {
+  const remote = isRemote();
+  // An address on the computer itself leads nowhere from here.
+  const there = remote && !!w.url && /^https?:\/\/(localhost|127\.|\[::1\])/i.test(w.url);
+  const note = there ? "On your computer" : w.hidden ? "Hidden" : w.away && !remote ? "On another device" : null;
+  const does = remote ? "Open it here" : w.hidden ? "Hidden, still running. Click to show it." : w.away ? "Started on another device. Click to show it here." : "Bring it to the front";
   return (
-    <button className="win-btn" title={w.hidden ? "Hidden, still running. Click to show it." : "Bring it to the front"} onClick={onShow}>
+    <button className="win-btn" title={there ? "This one only opens on your computer." : does} disabled={there} onClick={onShow}>
       <AppWindow size={15} aria-hidden />
       <span className="win-title">{w.title}</span>
-      {w.hidden && <span className="win-hidden">Hidden</span>}
+      {note && <span className="win-hidden">{note}</span>}
       <ArrowUpRight size={15} className="win-go" aria-hidden />
     </button>
   );

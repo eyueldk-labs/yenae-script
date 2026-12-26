@@ -8,7 +8,7 @@
  * Writes <out>/yenae-bundle-<version>.zip. The release workflow signs it and lists it in
  * bundle.json under `bundle-<shell id>`.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { zipSync } from "fflate";
 import { shellId } from "./shell-id";
@@ -31,6 +31,8 @@ const add = (dir: string, prefix: string) => {
     else files[`${prefix}/${relative(prefix === "engine" ? engine : ui, p).replace(/\\/g, "/")}`] = readFileSync(p);
   }
 };
+// The interface goes in once, as ui/; the installed app keeps a copy with its engine (copy-ui.ts).
+rmSync(join(engine, "ui"), { recursive: true, force: true });
 add(engine, "engine");
 add(ui, "ui");
 const id = shellId();
