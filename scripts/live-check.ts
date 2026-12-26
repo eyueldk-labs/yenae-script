@@ -85,6 +85,8 @@ async function tryEngine(zip: Uint8Array) {
     writeFileSync(file, data);
   }
   if (!existsSync(join(work, "app/ui/index.html"))) throw new Error("The small update has no interface in it");
+  const { icons } = JSON.parse(readFileSync(join(work, "app/ui/manifest.json"), "utf8")) as { icons: { src: string }[] };
+  for (const f of ["/sw.js", ...icons.map((i) => i.src)]) if (!existsSync(join(work, "app/ui", f))) throw new Error(`The interface can't be installed on another device: ${f} is missing`);
   const engine = Bun.spawn([process.execPath, join(work, "app/engine/main.js"), "--data", join(work, "data"), "--workspace", join(work, "scripts"), "--port", "47399"], {
     stdout: "pipe",
     stderr: "inherit",

@@ -1,8 +1,10 @@
 /**
  * Draws everything that carries the logo from src-tauri/icons/icon.svg: the app icon in every
- * size, the tray's icons and the Windows installer's side picture. Run again when the logo changes:
+ * size, the tray's icons, the Windows installer's side picture, and the icons for installing it on
+ * another device (public/). Run again when the logo changes:
  *
- *   bun apps/desktop/scripts/brand-icons.tsx
+ *   bun apps/desktop/scripts/brand-icons.tsx          all of them
+ *   bun apps/desktop/scripts/brand-icons.tsx --web    only the ones in public/
  */
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "playwright";
@@ -40,6 +42,17 @@ const pixels = async (png: Buffer) =>
       return Array.from(c.getImageData(0, 0, img.width, img.height).data);
     }, `data:image/png;base64,${png.toString("base64")}`),
   );
+
+// For other devices. Phones cut these to their own shape: full colour to the edges, and the logo inside the part they keep.
+const web = (size: number, body: string) => draw(size, size, `<div class="fill" style="width:${size}px;height:${size}px">${body}</div>`);
+const full = (zoom: number) => logo.replace("<rect", `<rect width="64" height="64" fill="#2457e6"/><g transform="translate(32 32) scale(${zoom}) translate(-32 -32)"><rect`).replace("</svg>", "</g></svg>");
+for (const size of [192, 512]) await Bun.write(join(app, `public/app-${size}.png`), await web(size, logo));
+await Bun.write(join(app, "public/app-maskable-512.png"), await web(512, full(0.8)));
+await Bun.write(join(app, "public/app-apple-180.png"), await web(180, full(1)));
+if (process.argv.includes("--web")) {
+  await browser.close();
+  process.exit();
+}
 
 // The app icon, in every size the installers and Windows want.
 const source = join(icons, "app-icon.png");

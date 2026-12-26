@@ -4,6 +4,7 @@ import { isRemote, isTauri, type Api, type State } from "./api";
 import { PathField } from "./PathField";
 import { applyUpdate, checkUpdates, noteLines, useUpdateStatus } from "./updates";
 import { AiConnect } from "./AiConnect";
+import { InstallNote } from "./Install";
 import { RemoteAccess } from "./Remote";
 
 import { sendOnEnter } from "./AskInput";
@@ -321,6 +322,7 @@ export function SettingsDialog({ api, state, onClose, onSaved }: { api: Api; sta
           <p className="muted" style={{ margin: 0 }}>
             You're using Yenae Script on your computer from this device. Its settings are on the computer.
           </p>
+          <InstallNote />
           <div className="row wrap end dialog-actions">
             <button type="button" className="ghost" onClick={() => api.leave().then(() => location.reload()).catch((e) => setErr(e.message))}>
               Remove this device

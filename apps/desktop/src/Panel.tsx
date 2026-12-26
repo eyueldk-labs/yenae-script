@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, TextCursorInput, Trash2, Undo2, X } from "lucide-react";
 import { isRemote, isTauri } from "./api";
 import type { Api, RunDetail, RunSummary, Script, ScriptWindow, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
 import { modalOpen } from "./Dialogs";
-import { AgentPicker, usePick } from "./AgentPicker";
-import { AskInput } from "./AskInput";
+import { usePick } from "./AgentPicker";
 import { SchedulePanel } from "./Schedule";
 import { PresetBar } from "./Presets";
 import { Menu, type MenuEntry } from "./Menu";
@@ -23,7 +22,7 @@ type Msg = { text: string; tone: "bad" | "note"; undo?: () => void };
 /**
  * One script beside the catalog: its form and Run, the run it is showing, its
  * history and its schedule. While a run is live the form folds into one line, so
- * the output and any question lead.
+ * the output and any question lead. The prompt to change it is below, in Side.
  */
 export function Panel({
   api,
@@ -32,6 +31,7 @@ export function Panel({
   runs,
   setRuns,
   opening,
+  hidden,
   onClose,
   onEdit,
   onRename,
@@ -44,6 +44,8 @@ export function Panel({
   runs: Record<string, RunDetail>;
   setRuns: React.Dispatch<React.SetStateAction<Record<string, RunDetail>>>;
   opening: Opening;
+  /** Kept as it is while the chat shows in its place. */
+  hidden: boolean;
   onClose: () => void;
   /** Opens the Edit window, with a change already described if `text` is given. */
   onEdit: (text?: string) => void;
@@ -80,7 +82,7 @@ export function Panel({
   const [alwaysBusy, setAlwaysBusy] = useState(false);
   const alwaysOn = state.alwaysOn.includes(script.id);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const root = useRef<HTMLElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   const runButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => store.set(`values:${script.id}`, values), [script.id, values]);
@@ -184,16 +186,18 @@ export function Panel({
   liveRef.current = live;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || modalOpen()) return;
+      if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey) || hidden || modalOpen()) return;
+      // In the prompt, Enter sends.
+      if ((e.target as HTMLElement).closest(".prompt")) return;
       e.preventDefault();
       if (!liveRef.current && !script.error) startRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [script.error]);
+  }, [script.error, hidden]);
 
   const params = Object.entries(script.params);
-  const { pick, harness: agent } = usePick(state.harnesses);
+  const { harness: agent } = usePick(state.harnesses);
   const scheduleOn = !!schedule?.enabled;
   const schedLast = schedule?.last ? (runs[schedule.last.id] ?? schedule.last) : null;
   const fixFailure = (r: RunDetail) => {
@@ -295,53 +299,9 @@ export function Panel({
 
   const output = run && result(run);
 
-  // Drag the panel's left edge (or focus it and use the arrow keys) to make it wider or narrower.
-  const [change, setChange] = useState("");
-  const [asking, setAsking] = useState(false);
-  const [width, setWidth] = useState(() => store.get("panelWidth", 420));
-  const clampW = (w: number) => Math.round(Math.max(340, Math.min(w, window.innerWidth - 360)));
-  const resizeTo = (w: number) => {
-    const c = clampW(w);
-    setWidth(c);
-    store.set("panelWidth", c);
-  };
-  const startResize = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const el = e.currentTarget as HTMLElement;
-    el.setPointerCapture(e.pointerId);
-    const startX = e.clientX;
-    const startW = root.current?.getBoundingClientRect().width ?? width;
-    const move = (m: PointerEvent) => setWidth(clampW(startW + startX - m.clientX));
-    const up = (u: PointerEvent) => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      resizeTo(startW + startX - u.clientX);
-    };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-  };
-
   return (
     // The panel carries the script's colour on its icon tile.
-    <aside ref={root} className={`panel hue-${hueOf(script.id)}`} aria-label={script.name} style={{ "--panel-w": `${width}px` } as React.CSSProperties}>
-      <div
-        className="panel-resize"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Panel width"
-        aria-valuenow={width}
-        aria-valuemin={340}
-        tabIndex={0}
-        title="Drag to resize · double-click to reset"
-        onPointerDown={startResize}
-        onDoubleClick={() => resizeTo(420)}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") resizeTo(width + 24);
-          else if (e.key === "ArrowRight") resizeTo(width - 24);
-          else return;
-          e.preventDefault();
-        }}
-      />
+    <div ref={root} hidden={hidden} className={`side-view hue-${hueOf(script.id)}`}>
       <header className="panel-head">
         <button className="ib back-btn" onClick={onClose} aria-label="Back to scripts">
           <ChevronLeft size={18} />
@@ -677,48 +637,7 @@ export function Panel({
           />
         )}
       </div>
-
-      {/* Change it by saying what should be different: the quickest way to tweak a script. */}
-      {agent && (
-        <form
-          className="ask-bar"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const what = change.trim();
-            if (!what || asking || !pick) return;
-            setAsking(true);
-            try {
-              // While it works, this goes to it straight away (to steer it).
-              if (liveAgent) await api.say(liveAgent.id, what);
-              else await api.editWith(script.id, pick, what);
-              setChange("");
-              setTab("changes");
-            } catch (err: any) {
-              setMsg({ text: err.message, tone: "bad" });
-            } finally {
-              setAsking(false);
-            }
-          }}
-        >
-          <AskInput
-            value={change}
-            onChange={setChange}
-            label={liveAgent ? "Add to the change in progress" : "Ask for a change to this script"}
-            placeholder={liveAgent ? "Add to this change…" : "Ask for a change…"}
-          />
-          <AgentPicker api={api} harnesses={state.harnesses} up />
-          {liveAgent && !change.trim() ? (
-            <button className="send-btn stop-btn" type="button" aria-label="Stop" title="Stop" onClick={() => api.stop(liveAgent.id).catch((e) => setMsg({ text: e.message, tone: "bad" }))}>
-              <Square size={13} fill="currentColor" />
-            </button>
-          ) : (
-            <button className="primary send-btn" type="submit" disabled={!change.trim() || asking} aria-label="Send" title="Send (Enter)">
-              <ArrowUp size={17} />
-            </button>
-          )}
-        </form>
-      )}
-    </aside>
+    </div>
   );
 }
 
