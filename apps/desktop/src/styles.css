@@ -126,7 +126,7 @@ button.run-btn { background: var(--go); color: #fff; font-weight: 650; }
 button.danger { background: var(--bad); color: var(--on-bad); font-weight: 600; }
 :is(button.primary, button.run-btn, button.danger):hover:not(:disabled) { background: color-mix(in srgb, #000 12%, var(--fill)); }
 button.primary { --fill: var(--brand); } button.run-btn { --fill: var(--go); } button.danger { --fill: var(--bad); }
-/* Soft blue: hand it to the assistant, or open something. */
+/* Soft blue: hand it to AI, or open something. */
 button.tint { background: var(--tint); color: var(--tint-text); }
 button.tint:hover:not(:disabled) { background: color-mix(in srgb, var(--tint-text) 14%, var(--tint)); }
 /* The small button on a card: green runs, red stops, amber wants an answer, blue opens. */
@@ -172,7 +172,7 @@ label.check { display: inline-flex; align-items: center; gap: 8px; cursor: point
 .hue-4 { --hue: #51677f; } .hue-5 { --hue: #4b56c0; } .hue-6 { --hue: #8e3f96; } .hue-7 { --hue: #1d7399; }
 .tile-icon, .panel-glyph { display: grid; place-items: center; flex: none; background: var(--hue); color: #fff; }
 
-/* Shell: the catalog, and the script panel beside it */
+/* Shell: the catalog, and a script or the chat beside it */
 .app { display: flex; height: 100%; }
 .catalog { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .catalog-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; scroll-padding-top: 12px; overflow-anchor: none; }
@@ -292,8 +292,9 @@ details.more[open] > summary { margin-bottom: 12px; }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 
 
-/* The script panel */
+/* The right side: a script or the chat */
 .panel { width: min(var(--panel-w, 420px), calc(100vw - 360px)); flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--bg); position: relative; }
+.side-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* The left edge: drag to resize. */
 .panel-resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 5; touch-action: none; }
 .panel-resize::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background 120ms; }
@@ -579,46 +580,40 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 .log.diff > .del { color: var(--bad-text); }
 .log.diff > .add { color: var(--ok); }
 
-/* "Ask Claude…": one rounded box holding what you type, who does the work, and send. At the bottom
-   of the main area for anything, and at the bottom of a script's panel for changing that script. */
-.ask-bar { display: flex; align-items: flex-end; gap: 6px; margin: 0 14px 14px; padding: 5px; border: 1px solid var(--control-line); border-radius: 16px; background: var(--bg); }
+/* The prompt: one rounded box holding what you type, who does the work, and send. It is always at
+   the bottom of the right side; the Edit window has one for the change to make. */
+.ask-bar { display: flex; align-items: flex-end; gap: 6px; padding: 5px; border: 1px solid var(--control-line); border-radius: 16px; background: var(--bg); }
 .ask-bar:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
 /* AskInput lets it scroll only once it is full. */
 .ask-bar textarea { flex: 1; min-width: 0; resize: none; overflow: hidden; min-height: 36px; max-height: 120px; padding: 8px 6px 7px 10px; border: 0; background: none; line-height: 1.45; }
 .ask-bar textarea:focus { box-shadow: none; }
 .ask-bar textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ask-bar .send-btn { width: 36px; padding: 0; border-radius: 11px; flex: none; }
-/* The assistant: a button over the bottom corner of the scripts. Open, its prompt sits at the bottom
-   with the conversation above it. */
+.ask-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 14px 14px; }
+/* With a script open: whether the prompt is about it or everything. */
+.ask-about { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 13px; }
+.ask-about > .muted { flex: none; padding: 0 4px 0 6px; }
+.ask-about > button { min-width: 0; min-height: 30px; padding: 3px 11px; gap: 7px; border-radius: 999px; background: none; color: var(--muted); font-size: 13px; }
+.ask-about > button:last-child { flex: none; }
+.ask-about > button:hover { color: var(--text); }
+.ask-about > button.on { background: var(--tint); color: var(--tint-text); }
 .catalog { position: relative; }
-.assistant-slot { flex: none; max-height: 62%; display: flex; min-height: 0; }
-.assistant-slot.closed { position: absolute; right: 20px; bottom: 18px; z-index: 10; }
-.catalog:has(> .assistant-slot.closed:not(:empty)) .home { padding-bottom: 88px; }
-.ai-btn { min-height: 48px; padding: 0 20px 0 17px; gap: 9px; border-radius: 999px; background: var(--brand); color: var(--on-brand); font-size: 15px; font-weight: 650; box-shadow: var(--shadow); }
+.catalog:has(> .ai-btn) .home { padding-bottom: 80px; }
+/* Ask AI: over the corner where its prompt opens. */
+.ai-btn { position: absolute; right: 20px; bottom: 18px; z-index: 10; min-height: 42px; padding: 0 17px 0 14px; gap: 8px; border-radius: 999px; background: var(--brand); color: var(--on-brand); font-size: 14.5px; font-weight: 650; box-shadow: var(--shadow); }
 .ai-btn:hover:not(:disabled) { background: color-mix(in srgb, #000 12%, var(--brand)); }
 .ai-btn.running { background: var(--raised); color: var(--text); border: 1px solid var(--line); }
 .ai-btn.running:hover:not(:disabled) { background: var(--tint); color: var(--tint-text); }
 .ai-btn.waiting { background: var(--wait); color: var(--on-wait); }
 .ai-btn.waiting:hover:not(:disabled) { background: color-mix(in srgb, #000 10%, var(--wait)); }
 .ai-btn.waiting .dot { background: currentColor; }
-.assistant { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; margin: 0 auto; padding: 6px 20px 16px; max-width: 800px; }
-.prompt.ask-bar { flex: none; margin: 0; padding: 7px; border-radius: 18px; }
-.prompt textarea { font-size: 15px; }
-.chat-sheet { flex: 1; min-height: 0; height: 420px; display: flex; flex-direction: column; margin-bottom: 8px; border-radius: 18px; background: var(--panel); animation: rise 160ms cubic-bezier(.2,.8,.2,1); }
-/* Nothing said yet: only as tall as its ideas. */
-.chat-sheet.fresh { flex: 0 1 auto; height: auto; }
-@media (prefers-reduced-motion: reduce) { .chat-sheet { animation: none; } }
-.chat-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 16px; }
-.chat-head h2 { margin: 0; font-size: 15px; font-weight: 650; }
 .chat-mark { flex: none; color: var(--accent); }
-.chat-sheet .chat-body { padding: 6px 16px 16px; }
+.chat-title { min-height: 40px; }
 @media (max-width: 760px) {
-  .ask-bar { margin: 0 12px 12px; }
-  .assistant { padding: 6px 12px 12px; }
-  .assistant-slot { max-height: 74%; }
-  .chat-sheet { height: 560px; }
-  .assistant-slot.closed { right: 16px; bottom: 16px; }
+  .ask-foot { padding: 0 12px 12px; }
+  .ai-btn { right: 16px; bottom: 16px; }
   .toasts { bottom: 78px; }
+  .app.has-panel .toasts { bottom: 108px; }
 }
 /* Who does the work: a small button beside the ask box, opening agent / model / effort. */
 .agent-picker { position: relative; flex: 0 1 auto; min-width: 0; max-width: 36%; }
@@ -653,14 +648,14 @@ button.ai-how { display: inline-flex; align-items: center; gap: 2px; min-height:
 .whats-new { margin: 6px 0 0; padding-left: 18px; }
 .fail-msg { white-space: pre-line; }
 
-/* The assistant chat: your messages on the right, its work and replies below each. */
+/* The chat: your messages on the right, its work and replies below each. */
 .chat-body { display: flex; flex-direction: column; gap: 18px; }
 .chat-turn { display: flex; flex-direction: column; gap: 8px; }
 .chat-you { align-self: flex-end; max-width: 85%; background: var(--tint); color: var(--text); padding: 8px 13px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-turn > .stop { align-self: flex-start; }
 .chat-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .chat-empty p { margin: 0; }
-.chat-suggest { text-align: left; background: var(--tray); color: var(--text); font-size: 13px; white-space: normal; max-width: 100%; height: auto; padding-block: 6px; }
+.chat-suggest { text-align: left; background: var(--panel); color: var(--text); font-size: 13px; white-space: normal; max-width: 100%; height: auto; padding-block: 6px; }
 
 /* An agent's work as a conversation: messages, steps that fold open, questions, errors. */
 .transcript { display: flex; flex-direction: column; gap: 6px; }
