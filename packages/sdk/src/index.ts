@@ -360,6 +360,8 @@ export interface WindowSpec {
   runInBackground?: boolean;
   theme?: boolean;
   state?: unknown;
+  /** The id the script gave it: the next run that opens it takes this window over. */
+  shared?: string;
 }
 
 export interface TraySpec {
@@ -559,7 +561,12 @@ export interface WindowOptions<S = unknown> {
   html?: string;
   /** Or any web address (gets no `state`, `api` or events). */
   url?: string;
-  /** Windows with the same id are one window: opening it again shows and focuses it. Defaults to the view, html or url. */
+  /**
+   * Windows of a script with the same id are one window. Opening it again updates the one
+   * that is open, also when a new run of the script does it: the window stays where it is,
+   * the new run takes it over, and for the earlier run it counts as closed. Without an id,
+   * only the same run finds its window again (by its view, html or url).
+   */
   id?: string;
   title?: string;
   /** [width, height] in pixels. */
@@ -610,7 +617,8 @@ export interface WindowHandle<S = unknown> {
   readonly closed: Promise<void>;
 }
 
-const windows = new Map<string, WindowHandle<any>>();
+/** This run's windows by id, from the moment they are asked for. */
+const windows = new Map<string, { win: Promise<WindowHandle<any>>; renew(options: WindowOptions<any>): void }>();
 
 /**
  * Opens a window: a React view, an HTML file or a web address.
@@ -626,15 +634,44 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
   const key = options.id ?? (view ? `${view.file}#${view.export}` : String(sources[0]));
   const existing = windows.get(key);
   if (existing) {
+    const win = await existing.win;
+    existing.renew(options);
     const { state, ...rest } = options;
-    existing.set({ ...pickSettable(rest), visible: true, ...(state !== undefined ? { state } : {}) });
-    existing.focus();
-    return existing as WindowHandle<S>;
+    win.set({ ...pickSettable(rest), visible: true, ...(state !== undefined ? { state } : {}) });
+    win.focus();
+    return win as WindowHandle<S>;
   }
+  // Known before it is open, so asking again meanwhile doesn't make a second one.
+  let opened!: Promise<WindowHandle<S>>;
+  const renewed = { api: options.api ?? {}, onClose: options.onClose };
+  const entry = {
+    get win() {
+      return opened;
+    },
+    renew(o: WindowOptions<any>) {
+      if (o.api) renewed.api = o.api;
+      if (o.onClose) renewed.onClose = o.onClose;
+    },
+  };
+  windows.set(key, entry);
+  const forget = () => {
+    if (windows.get(key) === entry) windows.delete(key);
+  };
+  return (opened = openWindow(u, key, options, renewed, forget, caller, view));
+}
 
+async function openWindow<S>(
+  u: ReturnType<typeof ui>,
+  key: string,
+  options: WindowOptions<S>,
+  /** What opening it again can replace. */
+  renewed: { api: NonNullable<WindowOptions["api"]>; onClose: WindowOptions["onClose"] },
+  forget: () => void,
+  caller: string | undefined,
+  view: ViewRef | undefined,
+): Promise<WindowHandle<S>> {
   const id = `w${nextHandle++}`;
   const listeners = new Map<string, Set<(d: any) => void>>();
-  const api = options.api ?? {};
   let state = options.state as S | undefined;
   let visible = options.visible !== false;
   let open = true;
@@ -652,16 +689,17 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
     runInBackground: options.runInBackground,
     theme: options.theme,
     state,
+    shared: options.id,
   };
 
   const end = () => {
     if (!open) return;
     open = false;
     handles.delete(id);
-    windows.delete(key);
+    forget();
     u.hold(-1);
     try {
-      options.onClose?.();
+      renewed.onClose?.();
     } finally {
       markClosed();
     }
@@ -682,7 +720,7 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
     if (e.kind === "emit") for (const fn of listeners.get(e.name) ?? []) fn(e.data);
     if (e.kind === "call") {
       try {
-        const fn = api[e.name];
+        const fn = renewed.api[e.name];
         if (typeof fn !== "function") throw new Error(`This window's api has no "${e.name}".`);
         const value = await fn(e.data);
         await u.send({ op: "window.reply", id, call: e.call, value: value === undefined ? null : value });
@@ -729,15 +767,17 @@ export async function window<S = unknown>(options: WindowOptions<S>): Promise<Wi
       listeners.set(name, set);
       return () => set.delete(fn);
     },
-    api,
+    get api() {
+      return renewed.api;
+    },
     async close() {
       if (!open) return;
+      forget();
       await u.send({ op: "window.close", id }).catch(() => {});
       end();
     },
     closed,
   };
-  windows.set(key, handle);
   markReady();
   return handle;
 }

@@ -115,6 +115,7 @@ export default defineScript({
     let left = 25 * 60;
     let paused = false;
     const win = await window({
+      id: "timer",                     // started again, the script updates this window
       view: Timer,                     // the component (or its path "./timer.tsx", or html: "./page.html", or url)
       size: [240, 120], at: "top-right", onTop: true,
       state: { left, paused },         // what the view sees
@@ -150,11 +151,19 @@ export default function Timer() {
 }
 \`\`\`
 
-- \`window\` options: \`view\` (a component imported from a .tsx file, or its path) | \`html\` | \`url\`, \`id\` (same id = same window), \`title\`, \`size\`, \`minSize\`,
+- \`window\` options: \`view\` (a component imported from a .tsx file, or its path) | \`html\` | \`url\`, \`id\` (see below), \`title\`, \`size\`, \`minSize\`,
   \`at\` (\`"center"\`, \`"top-left"\`, \`"top-right"\`, \`"bottom-left"\`, \`"bottom-right"\`, \`"cursor"\` or \`{ x, y }\`),
   \`frame: false\` (no title bar; mark a drag area with \`data-drag\` or \`<DragArea>\`), \`transparent\`, \`onTop\`,
   \`resizable\`, \`skipTaskbar\`, \`visible: false\` (open hidden),
   \`runInBackground: true\` (closing only hides it and the script runs on in the background; the person reopens it from the app), \`theme: false\` (no app styles), \`state\`, \`api\`, \`onClose\`.
+- **One window, however often it is started**: give a window an \`id\` (\`window({ id: "weather", … })\`) and the
+  script always has just one. If the script is started again (by the person, its schedule or a tool) while that
+  window is open, the new run updates it where it is instead of opening another: it sets the new title and \`state\`,
+  and its \`api\` answers from then on. For the earlier run the window counts as closed (\`win.closed\` resolves), so
+  let it end there. Do this for most windows, like a status, a timer or a list; leave \`id\` out when each run should
+  get a window of its own, or put what differs in it (\`id: params.city\`). What the view keeps itself
+  (\`useState\`, typed text) stays, so show results from \`state\`. A scheduled run updates it without
+  bringing it to the front. In the same run, opening it again (say, from a hotkey) also gives the same window.
 - **Widgets**: the person can move any script's window into the widgets panel (a click on the app's
   tray icon), keep it on top of other windows, or give it a taskbar button; the app remembers where.
   Nothing to do for it, but a view looks best there when it fills its window at any size
