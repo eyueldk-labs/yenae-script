@@ -153,6 +153,8 @@ export class Engine {
   private closing = false;
   /** Runs the engine stopped itself (turned off, restarted after a change): not the person's Stop. */
   private ownStops = new Set<string>();
+  /** Runs that always-on scripts are started again after. */
+  private watched = new Set<string>();
   /** Quick exits in a row per script, to wait longer between tries. */
   private quickExits = new Map<string, number>();
   private get alwaysOnPath() {
@@ -198,7 +200,10 @@ export class Engine {
   /** Starts an always-on script if it isn't running, and starts it again when it ends. */
   private keepOn(script: string) {
     const params = this.readAlwaysOn()[script];
-    if (!params || this.closing || this.runs.isRunning(script) || !this.scripts.some((x) => x.id === script)) return;
+    if (!params || this.closing || !this.scripts.some((x) => x.id === script)) return;
+    // Started by hand meanwhile (it may have taken over the last run's window): that one counts.
+    const live = [...this.runs.live.values()].find((r) => r.script === script && r.source !== "agent");
+    if (live) return this.keepWatch(script, live.id);
     let run;
     try {
       run = this.run(script, params, "always");
@@ -210,7 +215,10 @@ export class Engine {
 
   /** Starts an always-on script again when this run of it ends. */
   private keepWatch(script: string, runId: string) {
+    if (this.watched.has(runId)) return;
+    this.watched.add(runId);
     this.runs.whenDone(runId).then((r) => {
+      this.watched.delete(runId);
       const own = this.ownStops.delete(runId);
       if (this.closing || !this.readAlwaysOn()[script]) return;
       // The person pressed Stop: that turns it off.
@@ -414,18 +422,20 @@ export class Engine {
     return s;
   }
 
-  run(scriptId: string, params: Record<string, unknown>, source: RunSource) {
+  run(scriptId: string, params: Record<string, unknown>, source: RunSource, away = false) {
     if (this.closing) throw new Error("Yenae Script is updating. Try again in a moment.");
     const script = this.script(scriptId);
     if (script.error) throw new Error(`Can't run ${script.id}: ${script.error}`);
     const project = this.projects.find((p) => p.id === script.project)!;
     // Only the fields the script has now: a value saved for a field it dropped isn't passed on.
     const known = Object.fromEntries(Object.entries(params).filter(([k]) => k in (script.params ?? {})));
-    return this.runs.start(script, project, known, source);
+    return this.runs.start(script, project, known, source, away);
   }
 
   private async runScheduled(s: ScheduleRow): Promise<string | null> {
-    if (this.runs.isRunning(s.script)) return null; // still going: skip this slot
+    // Still going: skip this slot. One that only shows a window the next run takes over doesn't count.
+    for (const r of this.runs.live.values())
+      if (r.script === s.script && r.source !== "agent" && (r.source === "always" || r.pendingAsk || !this.ui.sharesWindow(r.id))) return null;
     await this.scanning;
     try {
       return this.run(s.script, s.params, "schedule").id;

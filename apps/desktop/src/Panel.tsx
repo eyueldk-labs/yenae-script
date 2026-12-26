@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronLeft, ChevronRight, Ellipsis, FileCode, FolderOpen, Pencil, Play, Sparkles, Square, Trash2, Undo2, X } from "lucide-react";
 import { isRemote, isTauri } from "./api";
-import type { Api, RunDetail, RunSummary, Script, State } from "./api";
+import type { Api, RunDetail, RunSummary, Script, ScriptWindow, State } from "./api";
 import { ParamForm, defaults, fieldId, labelOf, missing, onlyFields, splitUnit, startValues } from "./Form";
 import { RunOutput, friendlyError, plainError } from "./Output";
 import { Thread, Transcript } from "./Transcript";
@@ -35,6 +35,7 @@ export function Panel({
   onClose,
   onEdit,
   onDelete,
+  onWindow,
 }: {
   api: Api;
   script: Script;
@@ -46,6 +47,7 @@ export function Panel({
   /** Opens the Edit window, with a change already described if `text` is given. */
   onEdit: (text?: string) => void;
   onDelete: () => void;
+  onWindow: (w: ScriptWindow) => void;
 }) {
   const schedule = state.schedules.find((s) => s.script === script.id) ?? null;
   // The form starts from whichever is newer: what you last typed, or the values of the last run
@@ -510,11 +512,11 @@ export function Panel({
                 </button>
               </div>
             ) : null}
-            {live?.windows?.length && !isRemote() ? (
+            {live?.windows?.length ? (
               <section className="run-windows" aria-label="Windows">
                 <h3>{live.windows.length === 1 ? "Window" : "Windows"}</h3>
                 {live.windows.map((w) => (
-                  <WindowButton key={w.label} window={w} onShow={() => api.showWindow(w.label).catch((e) => setMsg({ text: e.message, tone: "bad" }))} />
+                  <WindowButton key={w.label} window={w} onShow={() => onWindow(w)} />
                 ))}
               </section>
             ) : null}

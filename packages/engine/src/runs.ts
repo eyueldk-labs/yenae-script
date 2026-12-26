@@ -14,6 +14,10 @@ export interface RunWindow {
   label: string;
   title: string;
   hidden?: boolean;
+  /** Opened from another device: not on this computer's screen yet. */
+  away?: boolean;
+  /** It shows this web address. */
+  url?: string;
 }
 
 export interface LiveRun extends RunSummary {
@@ -46,6 +50,8 @@ export interface RunScript {
   pkgDir: string;
   name: string;
   icon?: string;
+  /** Started on another device: its windows show there, not on this computer's screen. */
+  away?: boolean;
 }
 
 type Run = LiveRun & {
@@ -355,7 +361,7 @@ export class Runs {
     });
   }
 
-  start(script: ScriptInfo, project: Project, params: Record<string, unknown>, source: RunSource): LiveRun {
+  start(script: ScriptInfo, project: Project, params: Record<string, unknown>, source: RunSource, away = false): LiveRun {
     const id = newRunId();
     // Secret values (passwords, keys) go to the script but are never kept in its history.
     const kept = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, (script.params as any)?.[k]?.secret && v !== "" && v != null ? SECRET : v]));
@@ -376,7 +382,7 @@ export class Runs {
     this.live.set(id, run);
     this.store.insertRun(run);
     this.emit({ type: "run", run: this.summary(run) });
-    this.launch(run, script, project, params).catch((e) => this.finish(run, null, e.message ?? String(e)));
+    this.launch(run, script, project, params, away).catch((e) => this.finish(run, null, e.message ?? String(e)));
     return run;
   }
 
@@ -412,7 +418,7 @@ export class Runs {
     this.emit({ type: "event", runId: run.id, event });
   }
 
-  private async launch(run: Run, script: ScriptInfo, project: Project, params: Record<string, unknown>) {
+  private async launch(run: Run, script: ScriptInfo, project: Project, params: Record<string, unknown>, away: boolean) {
     await ensureInstalled(project.dir, (text) => this.push(run, { t: "sys", text, at: Date.now() }));
     if (run.stopping) return this.finish(run, null, null);
     await this.hosts.spawn(run.id, script.path, project.dir, {
@@ -422,7 +428,7 @@ export class Runs {
       FORCE_COLOR: "0",
       NO_COLOR: "1",
     });
-    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon };
+    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon, away };
     if (run.stopping) this.hosts.kill(run.id);
   }
 
