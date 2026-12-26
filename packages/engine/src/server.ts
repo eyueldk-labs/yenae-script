@@ -132,7 +132,7 @@ export function serve(engine: Engine) {
             await engine.scanning;
             return json(req, engine.state());
           case "/api/script":
-            return json(req, await engine.newScript(body.name, body.description ?? "", body.harness ? parsePick(body.harness) : undefined));
+            return json(req, await engine.newScript(String(body.prompt ?? ""), body.harness ? parsePick(body.harness) : undefined));
           case "/api/script/files":
             return json(req, engine.packageFiles(q("id") ?? ""));
           case "/api/script/file":

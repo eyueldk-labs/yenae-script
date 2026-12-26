@@ -594,10 +594,10 @@ export class Engine {
   }
 
   /** A new script: a new package of its own, holding it (its id is the package's). */
-  async newScript(name: string, description: string, pick?: AgentPick) {
-    const id = createPackage(this.settings.workspace, name, description);
+  async newScript(prompt: string, pick?: AgentPick) {
+    const id = createPackage(this.settings.workspace, prompt);
     await this.rescan();
-    const run = pick ? this.editWith(id, pick, description, true) : null;
+    const run = pick ? this.editWith(id, pick, prompt, true) : null;
     return { id, run };
   }
 
@@ -704,7 +704,7 @@ If the script uses the old API (field builders like text(), ask.text, show.table
 Task: ${task}
 
 The script is ${where}.
-${isNew ? "It holds a placeholder: replace it with the real script (keep the package layout)." : "Change it there."}
+${isNew ? "It holds a placeholder: replace it with the real script (keep the package layout). Its name and description are only cut from the task: write your own, with a name of two to four words that says what it does. Leave the package folder's name as it is." : "Change it there."}
 
 Keep it minimal: do exactly what was asked, plus only what the task clearly can't do without. No extra features, options or settings that weren't asked for.
 People want to run it right away, without setting anything up. Only add a form field for something that truly differs from run to run (like which folder), and give every field a sensible default so Run works straight away. Pick good values yourself instead of asking for them.
