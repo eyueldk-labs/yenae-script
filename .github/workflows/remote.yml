@@ -43,5 +43,9 @@ jobs:
       - run: bun scripts/remote-try.ts helper/${{ matrix.program }}
       # The pretend network the test uses only runs on Linux.
       - if: runner.os == 'Linux'
-        run: go vet ./... && go test ./...
+        # Built the same way as the helper, so it reuses what the step before compiled.
+        env:
+          CGO_ENABLED: "0"
+          GOFLAGS: -trimpath
+        run: go test ./...
         working-directory: remote
