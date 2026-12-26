@@ -34,6 +34,9 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
   # Decides whether to release, and which commit.
   gate:
@@ -46,31 +49,29 @@ jobs:
       go: ${{ steps.gate.outputs.go }}
       sha: ${{ steps.gate.outputs.sha }}
     steps:
-      # By hand or by tag: always. After a main commit's checks: only when every check on
-      # that exact commit finished green and it isn't released yet. ci, shell, update and remote each
-      # trigger this, so the one that finishes last does the release.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+      # However it starts, only a commit of main whose every check passed is released (scripts/checks-passed.sh). ci,
+      # shell, update and remote each trigger this, so the one that finishes last does the release.
       - id: gate
         name: Gate
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
-          if [ "$EVENT" != "workflow_run" ]; then
-            echo "go=true" >> "$GITHUB_OUTPUT"; echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"; exit 0
-          fi
+          RUN_SHA=$(git rev-parse HEAD)
           echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
-          if [ "$RUN_EVENT" != "push" ]; then echo "Not a push to main: nothing to release."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
-          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RUN_SHA&event=push&per_page=100" \
-            --jq '[.workflow_runs[] | select(.name == "ci" or .name == "shell" or .name == "update" or .name == "remote")]')
-          echo "$runs" | jq -r '.[] | "\(.name): \(.status) \(.conclusion)"'
-          if [ "$(echo "$runs" | jq '[.[] | select(.status != "completed")] | length')" != 0 ]; then
-            echo "Another check is still running; its finish releases this commit."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          if [ "$EVENT" = workflow_run ] && [ "$RUN_EVENT" != "push" ]; then echo "Not a push to main: nothing to release."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if ! scripts/checks-passed.sh "$RUN_SHA"; then
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            # Nobody waits for an automatic one: the check that is missing starts it again. By hand or by tag, say it.
+            if [ "$EVENT" = workflow_run ]; then exit 0; else echo "::error::$RUN_SHA has not passed every check on main."; exit 1; fi
           fi
-          if [ "$(echo "$runs" | jq '[.[] | select(.conclusion != "success")] | length')" != 0 ]; then
-            echo "::warning::A check on $RUN_SHA isn't green, so it isn't released."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
-          fi
+          if [ "$EVENT" != workflow_run ]; then echo "go=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
           if [ "$head" != "$RUN_SHA" ]; then
             echo "main has moved on; the newer commit's checks release it."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
@@ -101,7 +102,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       release_id: ${{ steps.r.outputs.id }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
@@ -126,6 +127,7 @@ jobs:
             IFS=. read -r major minor patch <<< "${last#v}"
             v="$major.$minor.$((patch + 1))"
           fi
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::\"$v\" is not a version like 0.8.0"; exit 1; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "Version $v"
       - name: Notes
@@ -170,7 +172,7 @@ jobs:
           if [ -z "$id" ]; then echo "::error::Couldn't create the draft release"; exit 1; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
           echo "Draft release $id"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notes
           path: notes.md
@@ -185,13 +187,14 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
@@ -216,21 +219,23 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/desktop/src-tauri
       - if: runner.os == 'Linux'
@@ -246,7 +251,10 @@ jobs:
       - run: bun install --frozen-lockfile
       # Builds the engine and downloads the pinned Bun that the app ships as its sidecar.
       - run: bun scripts/prepare.ts --target ${{ matrix.target }}
-      - uses: tauri-apps/tauri-action@v1
+      # The libraries' own build scripts run here, before the signing key is in reach. The next step only signs and packs.
+      - run: bun x tauri build --no-bundle --target ${{ matrix.target }}
+        working-directory: apps/desktop
+      - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the update files; installed apps only accept updates signed with this key.
@@ -271,13 +279,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       V: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           ref: ${{ needs.prepare.outputs.sha }}
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: notes
       - run: bun install --frozen-lockfile
@@ -314,7 +323,7 @@ jobs:
           echo "id=$id" >> "$GITHUB_OUTPUT"
           if [ "$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/remote-$id" --jq '.assets | length' 2>/dev/null)" = 2 ]; then echo "there=true" >> "$GITHUB_OUTPUT"; fi
       - if: steps.helper.outputs.there != 'true'
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version-file: remote/go.mod
           cache-dependency-path: remote/go.sum
