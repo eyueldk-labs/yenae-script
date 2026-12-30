@@ -489,7 +489,7 @@ export function Panel({
             ) : null}
             {live?.outdated && !live.stopping && !script.error && !liveAgent ? (
               <div className="live-bar">
-                <span className="grow small">This script changed. Restart it to use the new version.</span>
+                <span className="grow small">This script changed. Let it finish, or restart it now to use the new version.</span>
                 <button className="act" disabled={restarting} onClick={() => restart(live.id)}>
                   <RotateCw size={13} aria-hidden /> Restart
                 </button>

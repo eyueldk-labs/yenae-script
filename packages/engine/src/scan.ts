@@ -136,8 +136,9 @@ function titleFrom(s: string) {
 /**
  * A fingerprint of a script's own code: its file and what that imports from its package. Its
  * windows' views aren't part of it, as they run in the window and change there (see ui.ts).
+ * Without `data`, the other files it imports (JSON, text) don't count.
  */
-export function codeOf(file: string): string {
+export function codeOf(file: string, data = true): string {
   const files = new Map<string, string>();
   const add = (path: string) => {
     if (files.has(path)) return;
@@ -149,8 +150,9 @@ export function codeOf(file: string): string {
     }
     const ext = extname(path).toLowerCase();
     if (/^\.[jt]sx$/.test(ext) && !/\bdefineScript\s*\(/.test(text)) return;
-    files.set(path, text);
-    if (!/^\.[cm]?[jt]sx?$/.test(ext)) return;
+    const isCode = /^\.[cm]?[jt]sx?$/.test(ext);
+    if (isCode || data) files.set(path, text);
+    if (!isCode) return;
     let imports: { path: string }[] = [];
     try {
       imports = new Bun.Transpiler({ loader: ext.endsWith("x") ? "tsx" : "ts" }).scanImports(text);

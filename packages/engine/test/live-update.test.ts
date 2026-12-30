@@ -126,34 +126,120 @@ test("an HTML window loads again when its files change", async () => {
   expect(readFileSync(files["w.html"], "utf8")).toStartWith("<p>changed</p>");
 }, 60_000);
 
-test("a restart brings the script's new code to the same window, with the same values", async () => {
+/** The script's run that isn't one of these, once it says it's ready. */
+const runAfter = async (...ids: string[]) => {
+  const next = () => [...engine.runs.live.values()].find((r) => r.source !== "agent" && !ids.includes(r.id) && output(r.id).includes("ready"));
+  await until(next);
+  return next()!;
+};
+
+test("saving a script restarts it by itself, in the same window and with the same values", async () => {
   const first = await start("l#one", { key: "s3cret" });
   const { label } = ops("window.open")[0];
+  sent.length = 0;
+  // Nothing but the file watcher picks it up.
   writeFileSync(at("one.ts"), script("Two"));
-  await engine.rescan();
-  expect(engine.runs.live.get(first)!.outdated).toBe(true);
-  expect(updates()).toEqual([]);
-
-  const [next, same] = await Promise.all([engine.restart(first), engine.restart(first)]);
-  expect(same.id).toBe(next.id);
-  await until(() => output(next.id).includes("ready"));
+  const next = await runAfter(first);
   expect((await engine.runs.whenDone(first)).status).toBe("stopped");
-  expect(ops("window.open")).toHaveLength(1);
+  expect(ops("window.open")).toEqual([]);
   expect(ops("window.close")).toEqual([]);
+  // The person may be typing elsewhere, like in their editor.
+  expect(ops("window.focus")).toEqual([]);
   expect(ops("window.set")).toMatchObject([{ label, options: { title: "Two" } }]);
   expect(ops("window.send").at(-1).msg).toEqual({ kind: "state", state: { key: "s3cret" } });
-  expect(JSON.stringify(engine.runs.get(next.id))).not.toContain("s3cret");
-  expect(engine.runs.live.get(next.id)!.outdated).toBeFalsy();
+  expect(output(next.id)).toContain("because the script changed");
+  expect(output(next.id)).not.toContain("s3cret");
 
   engine.ui.fromShell({ t: "view", label, msg: { kind: "call", id: 1, name: "title", data: null } });
   await until(() => ops("window.send").some((m) => m.msg.call === 1 && m.msg.value === "Two"));
+
+  // Saved again without a change: it runs on.
+  writeFileSync(at("one.ts"), script("Two"));
+  await Bun.sleep(1800);
+  expect([...engine.runs.live.keys()]).toEqual([next.id]);
+}, 60_000);
+
+test("a one-off job finishes first, and a restart is offered", async () => {
+  const job = (n: number) => `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "job", async run() { console.log("ready ${n}"); await Bun.sleep(60_000); } });`;
+  writePackage(join(dir, "ws"), "j", [{ exportAs: "job", file: "job.ts", body: job(1) }]);
+  await engine.rescan();
+  const run = await start("j#job");
+  engine.runs.live.get(run)!.startedAt -= 60_000; // Not one that may still open a window.
+  writeFileSync(join(dir, "ws/j/src/scripts/job.ts"), job(2));
+  await until(() => engine.runs.live.get(run)!.outdated);
+  await Bun.sleep(1500);
+  expect([...engine.runs.live.keys()]).toEqual([run]);
+
+  const [next, same] = await Promise.all([engine.restart(run), engine.restart(run)]);
+  expect(same.id).toBe(next.id);
+  await until(() => output(next.id).includes("ready 2"));
+  expect(engine.runs.live.get(next.id)!.outdated).toBeFalsy();
+}, 60_000);
+
+test("a restart waits until the script answered its window", async () => {
+  const slow = `await Bun.sleep(2500); await Bun.write(${JSON.stringify("DONE")}, "yes"); return "done";`;
+  const done = join(dir, "done.txt");
+  writeFileSync(at("one.ts"), script("Slow").replace('title: () => "Slow"', `title: async () => { ${slow.replace('"DONE"', JSON.stringify(done))} }`));
+  await engine.rescan();
+  const first = await start("l#one");
+  engine.ui.fromShell({ t: "view", label: ops("window.open")[0].label, msg: { kind: "call", id: 7, name: "title", data: null } });
+  writeFileSync(at("one.ts"), script("Quick"));
+  await runAfter(first);
+  expect(readFileSync(done, "utf8")).toBe("yes");
+  expect(ops("window.send").find((m) => m.msg.call === 7).msg.value).toBe("done");
+}, 60_000);
+
+test("a data file the script imports, which it may save itself, doesn't restart it", async () => {
+  writeFileSync(at("data.json"), "[1]");
+  writeFileSync(at("one.ts"), `import data from "./data.json";\n${script("Data", "console.log(data.length);")}`);
+  await engine.rescan();
+  const run = await start("l#one");
+  writeFileSync(at("data.json"), "[1, 2]");
+  await until(() => engine.runs.live.get(run)!.outdated);
+  await Bun.sleep(1500);
+  expect([...engine.runs.live.keys()]).toEqual([run]);
+  expect(engine.runs.checkCode()).toEqual([]);
+  // The wait for an answer counts from the change to the code, not from the data's.
+  writeFileSync(at("one.ts"), `import data from "./data.json";\n${script("Data 2", "console.log(data.length);")}`);
+  const before = Date.now();
+  expect(engine.runs.checkCode()[0]!.changed!.at).toBeGreaterThanOrEqual(before);
+  await runAfter(run);
+}, 60_000);
+
+test("new code that fails at once starts again when it's fixed", async () => {
+  writeFileSync(at("one.ts"), script("Good"));
+  await engine.rescan();
+  const first = await start("l#one", { key: "kept" });
+  writeFileSync(at("one.ts"), script("Bad", `throw new Error("oops");`));
+  await until(() => !engine.runs.live.size);
+  sent.length = 0;
+  writeFileSync(at("one.ts"), script("Fixed"));
+  await runAfter(first);
+  expect(ops("window.send").concat(ops("window.open")).some((m) => JSON.stringify(m).includes("kept"))).toBe(true);
+}, 60_000);
+
+test.each(["l#one", "@chat"])("an agent at work (%s) finishes before the script restarts", async (where) => {
+  writeFileSync(at("one.ts"), script("Before"));
+  await engine.rescan();
+  const first = await start("l#one");
+  const agent = { id: "run_agent", script: where, source: "agent", status: "running", events: [] } as any;
+  engine.runs.live.set(agent.id, agent);
+  try {
+    writeFileSync(at("one.ts"), script("After"));
+    await until(() => engine.runs.live.get(first)!.outdated);
+    await Bun.sleep(1500);
+    expect(engine.runs.live.has(first)).toBe(true);
+  } finally {
+    engine.runs.live.delete(agent.id);
+  }
+  await engine.rescan(); // As when an agent is done.
+  await runAfter(first);
 }, 60_000);
 
 test("a window the restarted script doesn't open again closes", async () => {
   const first = await start("l#one");
   writeFileSync(at("one.ts"), `import { defineScript } from "@yenae/script";\nexport default defineScript({ name: "one", async run() { console.log("ready"); await Bun.sleep(300); } });`);
-  await engine.rescan();
-  const next = await engine.restart(first);
+  const next = await runAfter(first);
   expect(open.size).toBe(1);
   await engine.runs.whenDone(next.id);
   await until(() => !open.size);
@@ -166,8 +252,8 @@ test("a script with a mistake isn't stopped to restart it", async () => {
   writeFileSync(at("one.ts"), "export default nonsense(");
   await engine.rescan();
   await expect(engine.restart(run)).rejects.toThrow("mistake");
-  await Bun.sleep(100);
-  expect(engine.runs.live.has(run)).toBe(true);
+  await Bun.sleep(1500);
+  expect([...engine.runs.live.keys()]).toEqual([run]);
   writeFileSync(at("one.ts"), script("Three"));
   await engine.rescan();
 }, 60_000);

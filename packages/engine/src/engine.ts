@@ -6,7 +6,7 @@ import { removeOldBuns } from "./hosts";
 import { Remote } from "./remote";
 import { Runs, type LiveRun } from "./runs";
 import { Scheduler } from "./scheduler";
-import { findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
+import { codeOf, findLegacy, scanWorkspace, type Project, type ScriptInfo } from "./scan";
 import { Ui, type WindowPlace } from "./ui";
 import { runtimeDir } from "./views";
 import { ensureWorkspace, createPackage, seedExamples } from "./workspace";
@@ -60,6 +60,15 @@ interface Deleted {
 /** How long a stopped script gets to end before its files are moved anyway. */
 const STOP_TIMEOUT = 5000;
 
+/** How long a script counts as just started: opening its window, or failing on new code. */
+const STARTING_MS = 15_000;
+
+/** How long a changed script gets to finish what its window asked for before it restarts. */
+const ANSWERING_MS = 60_000;
+
+/** How long the fix of a script that failed after a restart still starts it again. */
+const RETRY_FOR_MS = 30 * 60_000;
+
 export class Engine {
   store: Store;
   runs: Runs;
@@ -91,7 +100,7 @@ export class Engine {
       send: (run, msg) => this.runs.toScript(run, msg),
       script: (run) => {
         const r = this.runs.live.get(run);
-        return r?.about && { ...r.about, id: r.script, quiet: ["schedule", "startup", "always"].includes(r.source) };
+        return r?.about && { ...r.about, id: r.script, quiet: !!r.about.quiet || ["schedule", "startup", "always"].includes(r.source) };
       },
       runtime: () => runtimeDir(this.dataDir),
       note: (run, text) => this.runs.note(run, text),
@@ -252,25 +261,81 @@ export class Engine {
     });
   }
 
-  /** After its code changed, an always-on script starts again with it. Its windows update by themselves. */
-  private restartAlwaysOn(script: string) {
-    const params = this.readAlwaysOn()[script];
-    if (!params) return;
-    const live = [...this.runs.live.values()].find((r) => r.script === script && r.source !== "agent");
-    if (!live) return this.keepOn(script);
-    // Started by an older version of the app, which didn't note its code.
-    if (!live.about?.code) return this.stopOwn(live.id);
-    this.runs.checkCode();
-    if (live.outdated) this.restart(live.id).catch(() => {});
+  // ---- running scripts follow their code ----
+  private following?: Timer;
+  /** Scripts whose new code failed right after a restart: the next change starts them again. */
+  private failedStarts = new Map<string, { file: string; ownCode?: string; params: Record<string, unknown>; away: boolean; at: number }>();
+
+  /** Has running scripts follow their code once the files have been still for a moment. */
+  private followSoon(ms = 600) {
+    clearTimeout(this.following);
+    this.following = setTimeout(() => this.followCode(), ms);
+  }
+
+  /**
+   * Restarts running scripts whose code changed. Only those that stay open (always on, or with a
+   * window, tray icon or hotkey): any other is doing a job, which would start over halfway. It
+   * finishes, and the app offers a restart. Windows' views update by themselves (see ui.ts).
+   */
+  private followCode() {
+    if (this.closing) return;
+    let again = false;
+    for (const run of this.runs.checkCode()) {
+      // With a mistake, or an agent still at work on it, the next change or the agent's end comes back here.
+      if (run.stopping || this.restarting.has(run.id) || this.agentAtWork(run.script)) continue;
+      const script = this.scripts.find((s) => s.id === run.script);
+      if (!script || script.error) continue;
+      if (run.source !== "always" && !this.ui.hasOpen(run.id)) {
+        // Just started: what it opens may still be on its way. One that opens something later did its
+        // work first, and a restart would repeat that.
+        if (Date.now() - run.startedAt < STARTING_MS) again = true;
+      } else if (this.ui.isAnswering(run.id) && Date.now() - run.changed!.at < ANSWERING_MS) again = true;
+      else {
+        this.runs.note(run.id, "The script changed, so it starts again with the new version.");
+        this.restart(run.id, run.about!.away, true).then(
+          (next) => {
+            this.runs.note(next.id, "Started again by itself, because the script changed.");
+            this.noteFailedStart(next);
+          },
+          () => {},
+        );
+      }
+    }
+    for (const [id, last] of this.failedStarts) {
+      const script = this.scripts.find((s) => s.id === id);
+      if (Date.now() - last.at > RETRY_FOR_MS) this.failedStarts.delete(id);
+      else if (script && !script.error && !this.agentAtWork(id) && codeOf(last.file, false) !== last.ownCode) this.noteFailedStart(this.run(id, last.params, "manual", last.away, true));
+    }
+    if (again) this.followSoon(1000);
+  }
+
+  /** An agent is changing this script, or a chat, which can change any, is working. */
+  private agentAtWork(script: string) {
+    return !!this.runs.agentOn(script) || [...this.runs.live.values()].some((r) => r.script === CHAT && r.status === "running" && !r.stopping);
+  }
+
+  /**
+   * If new code fails right away, its fix starts the script again (always-on scripts do so anyway).
+   * Not after the person's own Restart: that can be a one-off job, which isn't to start unasked.
+   */
+  private noteFailedStart(run: LiveRun) {
+    const live = this.runs.live.get(run.id);
+    this.runs.whenDone(run.id).then((r) => {
+      const { file, ownCode, params, away } = live?.about ?? {};
+      if (r.status !== "failed" || r.source === "always" || !file || !params || r.endedAt! - r.startedAt > STARTING_MS) return;
+      this.failedStarts.set(r.script, { file, ownCode, params, away: !!away, at: Date.now() });
+      // It may have been fixed by now.
+      this.followSoon();
+    });
   }
 
   private restarting = new Map<string, Promise<LiveRun>>();
 
   /**
    * Starts a running script again with its new code and the same values. Its windows stay open,
-   * and the new run takes over the ones it opens too.
+   * and the new run takes over the ones it opens too. `quiet`: nobody asked for it.
    */
-  restart(runId: string, away = false): Promise<LiveRun> {
+  restart(runId: string, away = false, quiet = false): Promise<LiveRun> {
     const under = this.restarting.get(runId);
     if (under) return under;
     const next = (async () => {
@@ -288,7 +353,7 @@ export class Engine {
       this.runs.stop(runId);
       await ended;
       try {
-        const started = this.run(script, about.params!, always ? "always" : "manual", away);
+        const started = this.run(script, about.params!, always ? "always" : "manual", away, quiet);
         give(started.id);
         return started;
       } catch (e) {
@@ -381,6 +446,7 @@ export class Engine {
 
   stop() {
     this.closing = true;
+    clearTimeout(this.following);
     this.scheduler.stop();
     if (!this.handedOver) this.runs.quit();
     this.watcher?.close();
@@ -475,13 +541,13 @@ export class Engine {
 
   rescan(): Promise<void> {
     void this.ui.refresh();
-    this.runs.checkCode();
     const next = (async () => {
       await this.scanning?.catch(() => {});
       const { projects, scripts } = await scanWorkspace(this.settings.workspace, this.store);
       this.projects = projects;
       this.scripts = scripts;
       for (const l of this.changeListeners) l();
+      this.followSoon();
     })();
     this.scanning = next;
     return next;
@@ -506,14 +572,15 @@ export class Engine {
     }
   }
 
-  run(scriptId: string, params: Record<string, unknown>, source: RunSource, away = false) {
+  run(scriptId: string, params: Record<string, unknown>, source: RunSource, away = false, quiet = false) {
     if (this.closing) throw new Error("Yenae Script is updating. Try again in a moment.");
     const script = this.script(scriptId);
     if (script.error) throw new Error(`Can't run ${script.id}: ${script.error}`);
     const project = this.projects.find((p) => p.id === script.project)!;
     // Only the fields the script has now: a value saved for a field it dropped isn't passed on.
     const known = Object.fromEntries(Object.entries(params).filter(([k]) => k in (script.params ?? {})));
-    return this.runs.start(script, project, known, source, away);
+    this.failedStarts.delete(script.id);
+    return this.runs.start(script, project, known, source, away, quiet);
   }
 
   private async runScheduled(s: ScheduleRow): Promise<string | null> {
@@ -595,7 +662,7 @@ export class Engine {
   async writeFile(scriptId: string, path: string, text: string) {
     writePackageFile(this.projectOf(scriptId).project.dir, path, text);
     await this.rescan();
-    this.restartAlwaysOn(scriptId);
+    this.keepOn(scriptId);
     return { error: this.scripts.find((x) => x.id === scriptId)?.error ?? null };
   }
 
@@ -860,10 +927,10 @@ ${after ? this.unfinished(after) : ""}`;
     const session = sessionOf(after ?? (last && Date.now() - last.startedAt < 86_400_000 ? last : undefined), pick);
     const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, session && !after ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
     const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, task, runId, { session, continues: after?.id, ...(isNew ? { isNew } : {}) }, this.steer(pick, prompt));
-    // The agent changed files: pick them up when it's done (an always-on script restarts on them).
+    // The agent changed files: pick them up when it's done (a script that is open restarts on them).
     this.runs.whenDone(run.id).then(async () => {
       await this.rescan();
-      this.restartAlwaysOn(scriptId);
+      this.keepOn(scriptId);
     });
     return run.id;
   }

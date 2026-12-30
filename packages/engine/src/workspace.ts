@@ -171,8 +171,10 @@ export default function Timer() {
   bringing it to the front. In the same run, opening it again (say, from a hotkey) also gives the same window.
 - **Changes show while it runs**: save a view (or an html window's files) and its open windows update in place,
   with the script running on. What the view keeps itself (\`useState\`) starts over, so keep what matters in \`state\`.
-  If the new version has a mistake, the window keeps the last one and the run's output says why. A change to the
-  script itself (\`run\`, \`api\`, a window's options) needs a restart: the app offers one, and the windows stay open.
+  If the new version has a mistake, the window keeps the last one and the run's output says why. After a change to
+  the script itself (\`run\`, \`api\`, a window's options), a script that has a window, tray icon or hotkey open, or is
+  always on, starts again by itself with the same values, and its windows stay where they are. What it kept in variables
+  starts over, so save to a file what must last. A script doing a one-off job finishes it first.
 - **One window, many places**: the person can move any script's window into the windows panel (a click on
   the app's tray icon), keep it on top of other windows, give it a taskbar button, or open it in a browser on
   their phone or another computer, also while it is open here. Nothing to do for it, but make a view that
