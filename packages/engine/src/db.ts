@@ -88,6 +88,11 @@ export class Store {
     );
   }
 
+  /** Kept while the run goes, so it's still known if the app closes before it ends. */
+  saveParams(r: RunSummary) {
+    this.db.run("UPDATE runs SET params = ? WHERE id = ?", [JSON.stringify(r.params), r.id]);
+  }
+
   /** A run that kept going through an update (opening the store marked it as stopped). */
   resumeRun(r: RunSummary) {
     this.db.run("UPDATE runs SET status = ?, ended_at = NULL, error = NULL WHERE id = ?", [r.status, r.id]);

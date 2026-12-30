@@ -592,6 +592,7 @@ export function App() {
               api={api}
               runs={runs}
               setRuns={setRuns}
+              harnesses={state.harnesses}
               conversation={chat}
               onNew={() => {
                 setChat(null);

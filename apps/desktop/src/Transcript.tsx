@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, CircleAlert, FileDiff, Terminal, Wrench } from "lucide-react";
-import type { Api, RunDetail, RunEvent, RunSummary } from "./api";
+import { ChevronRight, CircleAlert, FileDiff, RotateCw, Terminal, Wrench } from "lucide-react";
+import { usePick } from "./AgentPicker";
+import type { Api, Harness, RunDetail, RunEvent, RunSummary } from "./api";
 import { AskCard, Show, plainError } from "./Output";
 import { fmtDur, isLive } from "./fmt";
 
@@ -34,6 +35,8 @@ function parts(events: RunEvent[]): Part[] {
     } else if (e.t === "you") out.push({ kind: "you", text: e.text });
     else if (e.t === "ask") out.push({ kind: "ask", id: e.id, request: e.request, answer: answers.get(e.id) });
     else if (e.t === "err" && e.text.trim()) {
+      // Some agents also say their error as a message: once is enough.
+      if (last?.kind === "text" && last.markdown.trim() === e.text.trim()) out.pop();
       if (last?.kind === "error") last.text += "\n" + e.text.trim();
       else out.push({ kind: "error", text: e.text.trim() });
     }
@@ -153,6 +156,8 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
         </>
       )}
       {shown.map((p, i) => render(p, i + 1000))}
+      {/* It ended with the app, so there was no time to say why in its output. */}
+      {!live && run.error && !list.some((p) => p.kind === "error") && <ErrorPart text={run.error} />}
       {live && (
         <div className="tr-working muted small" role="status">
           <span className="tr-dots" aria-hidden>
@@ -167,6 +172,31 @@ export function Transcript({ run, onAnswer }: { run: RunDetail; onAnswer: (id: n
   );
 }
 
+/** Under work that failed or was stopped: goes on from there, with the agent picked below. */
+function Continue({ api, run, harnesses, onError }: { api: Api; run: RunSummary; harnesses: Harness[]; onError: (message: string) => void }) {
+  const { pick } = usePick(harnesses);
+  const [busy, setBusy] = useState(false);
+  if (!pick) return null;
+  return (
+    <div className="row wrap after-run">
+      <button
+        className="tint"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          api.continueAgent(run.id, pick).catch((e) => {
+            onError(e.message);
+            setBusy(false);
+          });
+        }}
+      >
+        <RotateCw size={14} aria-hidden /> {run.status === "failed" ? "Try again" : "Continue"}
+      </button>
+      <span className="muted small">{run.status === "failed" ? "" : "Stopped. "}Picks up where it left off.</span>
+    </div>
+  );
+}
+
 /**
  * A conversation with the agent: each message you sent, then what it did and said. Follows
  * the newest reply as it grows, unless you scrolled up to read.
@@ -176,6 +206,7 @@ export function Thread({
   turns,
   runs,
   setRuns,
+  harnesses,
   onError,
 }: {
   api: Api;
@@ -183,6 +214,7 @@ export function Thread({
   turns: (RunSummary | RunDetail)[];
   runs: Record<string, RunDetail>;
   setRuns: React.Dispatch<React.SetStateAction<Record<string, RunDetail>>>;
+  harnesses: Harness[];
   onError: (message: string) => void;
 }) {
   const end = useRef<HTMLDivElement>(null);
@@ -224,10 +256,12 @@ export function Thread({
 
   return (
     <div className="thread">
-      {shown.map((t) => (
+      {shown.map((t, i) => (
         <div key={t.id} className="chat-turn">
-          <div className="chat-you">{String(t.params.task ?? "")}</div>
+          {/* Carrying on with the turn above isn't a new message. */}
+          {!(i > 0 && t.params.continues === shown[i - 1]!.id) && <div className="chat-you">{String(t.params.task ?? "")}</div>}
           {"events" in t ? <Transcript run={t as RunDetail} onAnswer={(id, v) => api.answer(t.id, id, v).catch((e) => onError(e.message))} /> : <p className="muted small">Loading…</p>}
+          {i === shown.length - 1 && (t.status === "failed" || t.status === "stopped") && <Continue api={api} run={t} harnesses={harnesses} onError={onError} />}
         </div>
       ))}
       <div ref={end} />

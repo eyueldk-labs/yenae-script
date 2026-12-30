@@ -79,6 +79,8 @@ export async function callApi(engine: Engine, { method, url, body, away }: ApiRe
       case "/api/run/say":
         engine.runs.say(runId(body.run), String(body.message ?? ""));
         return { ok: true };
+      case "/api/run/continue":
+        return { run: engine.continueAgent(runId(body.run), parsePick(body.harness)) };
       case "/api/run/answer":
         engine.runs.answer(runId(body.run), body.id, body.value);
         return { ok: true };

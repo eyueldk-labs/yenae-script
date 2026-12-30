@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, MessageSquarePlus, Sparkles, X } from "lucide-react";
-import type { Api, RunDetail, RunSummary } from "./api";
+import type { Api, Harness, RunDetail, RunSummary } from "./api";
 import { Thread } from "./Transcript";
 import { isLive } from "./fmt";
 
@@ -37,6 +37,7 @@ export function Chat({
   api,
   runs,
   setRuns,
+  harnesses,
   conversation,
   onNew,
   onIdea,
@@ -45,6 +46,7 @@ export function Chat({
   api: Api;
   runs: Record<string, RunDetail>;
   setRuns: React.Dispatch<React.SetStateAction<Record<string, RunDetail>>>;
+  harnesses: Harness[];
   /** The conversation shown (null: a new one). */
   conversation: string | null;
   onNew: () => void;
@@ -94,7 +96,7 @@ export function Chat({
             ))}
           </div>
         )}
-        <Thread key={conversation ?? "new"} api={api} turns={turns} runs={runs} setRuns={setRuns} onError={setErr} />
+        <Thread key={conversation ?? "new"} api={api} turns={turns} runs={runs} setRuns={setRuns} harnesses={harnesses} onError={setErr} />
         {err && (
           <div className="msg bad" role="alert">
             {err}

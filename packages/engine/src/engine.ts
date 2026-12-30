@@ -735,7 +735,7 @@ export class Engine {
     await this.rescan();
     const project = this.projects.find((p) => p.folder === folder);
     const id = this.scripts.find((s) => s.project === project?.id)?.id ?? folder;
-    const run = pick ? this.editWith(id, pick, prompt, true) : null;
+    const run = pick ? this.editWith(id, pick, prompt, { isNew: true }) : null;
     return { id, run };
   }
 
@@ -744,7 +744,7 @@ export class Engine {
    * app's own tools (run, schedule, write scripts…). A conversation continues: the agent's own
    * session when it can resume one, else a short recap of the earlier messages.
    */
-  chat(pick: AgentPick, message: string, conversation?: string, title?: string) {
+  chat(pick: AgentPick, message: string, conversation?: string, title?: string, after?: RunSummary) {
     const text = message.trim();
     if (!text) throw new Error("Say what you'd like done.");
     const prev = conversation
@@ -760,7 +760,7 @@ export class Engine {
       return { run: current.id, conversation: conversation! };
     }
     // Its own session continues only with the same agent; another gets the recap.
-    const session = [...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === agentShort(pick.harness))?.params.session as string | undefined;
+    const session = sessionOf([...prev].reverse().find((r) => typeof r.params.session === "string" && r.params.agent === agentShort(pick.harness)), pick);
     const runId = newRunId();
     const recap = prev.length
       ? `\nEarlier in this conversation (most recent last):\n${prev
@@ -777,9 +777,9 @@ Answer briefly, in plain words: the person may not be technical.
 ${session ? "" : recap}
 Their message:
 ${text}
-`;
+${after ? this.unfinished(after) : ""}`;
     const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, prompt, session);
-    const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId }, this.steer(pick, prompt));
+    const run = this.runs.startAgent(CHAT, agent, argv, this.settings.workspace, stdin, title ?? text, runId, { conversation: conversation ?? runId, session, continues: after?.id, ...(title ? { message: text } : {}) }, this.steer(pick, prompt));
     this.runs.whenDone(run.id).then(() => this.rescan());
     return { run: run.id, conversation: conversation ?? runId };
   }
@@ -825,7 +825,7 @@ Keep each script's behaviour the same. A page becomes a window with a view file;
    * It shows as a run of the script (live steps, Stop, history). Returns the run id. While a
    * change is under way, another goes to the agent making it, so two never work on the same script.
    */
-  editWith(scriptId: string, pick: AgentPick, instructions: string, isNew = false) {
+  editWith(scriptId: string, pick: AgentPick, instructions: string, { isNew = false, after }: { isNew?: boolean; after?: RunSummary } = {}) {
     const script = this.script(scriptId);
     scriptId = script.id;
     const task = instructions.trim() || "Improve this script.";
@@ -853,20 +853,48 @@ When it's written, if you have the yenae-script MCP tools (run_script, get_run),
 You are running in the background and nobody can approve requests, so use only the tools you already have: reading and editing files, bun, and the yenae-script tools.
 Don't ask the person questions: make sensible choices yourself and mention them at the end. Only if you truly can't go on without them, ask with the yenae-script ask_person tool (run_id "${runId}"); it waits for their answer.
 The person using this app may not be technical. Finish with one or two plain sentences saying what the script does now.
-`;
+${after ? this.unfinished(after) : ""}`;
     // A follow-up continues the last change's session (same agent, within a day), so the
     // agent remembers what it did and why.
     const last = isNew ? undefined : this.store.listRuns(scriptId, 50).find((r) => r.source === "agent");
-    const session =
-      last && typeof last.params.session === "string" && last.params.agent === agentShort(pick.harness) && Date.now() - last.startedAt < 86_400_000 ? last.params.session : undefined;
-    const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, session ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
-    const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, task, runId, {}, this.steer(pick, prompt));
+    const session = sessionOf(after ?? (last && Date.now() - last.startedAt < 86_400_000 ? last : undefined), pick);
+    const { agent, argv, stdin } = agentCommand(pick, this.settings.workspace, session && !after ? `${prompt}\nThis continues your earlier work on this script.\n` : prompt, session);
+    const run = this.runs.startAgent(scriptId, agent, argv, this.settings.workspace, stdin, task, runId, { session, continues: after?.id, ...(isNew ? { isNew } : {}) }, this.steer(pick, prompt));
     // The agent changed files: pick them up when it's done (an always-on script restarts on them).
     this.runs.whenDone(run.id).then(async () => {
       await this.rescan();
       this.restartAlwaysOn(scriptId);
     });
     return run.id;
+  }
+
+  /**
+   * Carries on with an agent's work that failed or was stopped, as a new run: in the agent's own
+   * session where it can, else from the task and the files as they are now (also with another
+   * agent). Returns the run's id.
+   */
+  continueAgent(id: string, pick: AgentPick): string {
+    const run = this.store.getRun(id);
+    if (run?.source !== "agent") throw new Error("That work is no longer in the history. Ask for it again.");
+    const conversation = String(run.params.conversation ?? run.id);
+    // Already carried on with (pressed twice, or on another device).
+    const working = run.script === CHAT ? [...this.runs.live.values()].find((r) => r.params.conversation === conversation && !r.stopping) : this.runs.agentOn(run.script);
+    if (working) return working.id;
+    if (run.status !== "failed" && run.status !== "stopped") throw new Error("It has already finished.");
+    const task = String(run.params.message ?? run.params.task);
+    if (run.script === CHAT) return this.chat(pick, task, conversation, run.params.message ? String(run.params.task) : undefined, run).run;
+    return this.editWith(run.script, pick, task, { isNew: !!run.params.isNew, after: run });
+  }
+
+  /** What an agent carrying on with unfinished work is told about it. */
+  private unfinished(run: RunSummary) {
+    const said: string[] = [];
+    for (let r = this.runs.get(run.id); r; r = typeof r.params.continues === "string" ? this.runs.get(r.params.continues) : null)
+      said.unshift(...r.events.flatMap((e) => (e.t === "you" ? [`- ${e.text}`] : [])));
+    return `
+This was started before but not finished: ${run.status === "stopped" && !run.error ? "the person stopped it" : `it ended with "${(run.error ?? "an error").slice(0, 500)}"`}.
+What was done so far is still in the files. Check it first, then carry on from there instead of starting over.
+${said.length ? `While it was being worked on, the person added:\n${said.join("\n")}\n` : ""}`;
   }
 
   /**
@@ -926,3 +954,12 @@ function summarize(r: RunSummary & { events?: unknown; pendingAsk?: unknown }): 
 }
 
 const agentShort = (id: string) => AGENTS.find((a) => a.id === id)?.short;
+
+/** Errors that would come back every time the same session is resumed: it's gone, or full. */
+const SESSION_UNUSABLE = /\bno (saved )?(conversation|session|thread|rollout)\b.*\bfound|\b(conversation|session|thread|rollout)\b.*\bnot found|prompt is too long|context (window|length)/i;
+
+/** The session of an earlier run that the picked agent can resume, if any. */
+function sessionOf(run: RunSummary | undefined, pick: AgentPick) {
+  if (!run || typeof run.params.session !== "string" || run.params.agent !== agentShort(pick.harness)) return undefined;
+  return run.error && SESSION_UNUSABLE.test(run.error) ? undefined : run.params.session;
+}
