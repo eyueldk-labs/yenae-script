@@ -291,6 +291,8 @@ export class Api {
   schedule = (script: string, every: string, params: Record<string, unknown>, enabled: boolean) =>
     this.req<Schedule>("/api/schedule", { script, every, params, enabled });
   settings = (workspace: string) => this.req<State>("/api/settings", { workspace });
+  /** Carries on with an agent's work that failed or was stopped, as a new run; returns its id. */
+  continueAgent = (run: string, harness: AgentPick) => this.req<{ run: string }>("/api/run/continue", { run, harness });
   /** Sends a message to the app's chat (the agent, with the app's tools); continues `conversation`. */
   chat = (harness: AgentPick, message: string, conversation?: string) =>
     this.req<{ run: string; conversation: string }>("/api/chat", { harness, message, conversation });

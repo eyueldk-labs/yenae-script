@@ -243,7 +243,8 @@ export function Panel({
 
   const runsOnly = history.filter((h) => h.source !== "agent");
   // Every change to the script as one conversation, oldest first (the last 20).
-  const thread = [...history.filter((h) => h.source === "agent" && h.id !== liveAgent?.id), ...(liveAgent ? [liveAgent] : [])]
+  const changes = Object.values(runs).filter((r) => r.script === script.id && r.source === "agent");
+  const thread = [...history.filter((h) => h.source === "agent" && !changes.some((c) => c.id === h.id)), ...changes]
     .sort((a, b) => a.startedAt - b.startedAt)
     .slice(-20);
   const plain = params.filter(([, p]) => !p.secret);
@@ -630,7 +631,7 @@ export function Panel({
             {thread.length === 0 ? (
               <p className="muted small">{agent ? "Say what to change in the box below." : "No changes yet."}</p>
             ) : (
-              <Thread api={api} turns={thread} runs={runs} setRuns={setRuns} onError={(text) => setMsg({ text, tone: "bad" })} />
+              <Thread api={api} turns={thread} runs={runs} setRuns={setRuns} harnesses={state.harnesses} onError={(text) => setMsg({ text, tone: "bad" })} />
             )}
           </div>
         )}

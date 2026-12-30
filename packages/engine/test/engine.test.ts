@@ -642,6 +642,102 @@ echo '{"type":"turn.completed"}'`,
   }
 }, 30_000);
 
+/** The task file an agent was started with, from its logged command line. */
+const taskOf = async (call: string) => Bun.file(join(engine.settings.workspace, call.match(/(\.yenae\/tasks\/\S+\.md)/)![1]!)).text();
+
+/** A Codex that fails the first time with `error`, then finishes. `thread` is the session it reports. */
+const failsOnce = (error: string, thread = `echo '{"type":"thread.started","thread_id":"th-7"}'`) =>
+  fakeAgent(
+    "codex",
+    `if [ -f ${"${0%/*}"}/failed ]; then
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"Finished it."}}'
+  echo '{"type":"turn.completed"}'
+else
+  touch ${"${0%/*}"}/failed
+  ${thread}
+  echo '{"type":"item.completed","item":{"type":"agent_message","text":"Starting."}}'
+  echo '{"type":"turn.failed","error":{"message":"${error}"}}'
+fi`,
+  );
+
+test.skipIf(process.platform === "win32")("a change that failed carries on in the agent's own session", async () => {
+  const fake = failsOnce("You hit your usage limit.");
+  try {
+    const first = engine.editWith("p#ask", { harness: "codex" }, "Add a sound");
+    expect((await engine.runs.whenDone(first)).status).toBe("failed");
+    const second = engine.continueAgent(first, { harness: "codex" });
+    expect(engine.continueAgent(first, { harness: "codex" })).toBe(second); // pressed twice
+    const done = await engine.runs.whenDone(second);
+    expect(done).toMatchObject({ status: "ok", script: "p#ask", params: { task: "Add a sound", continues: first, session: "th-7" } });
+    const calls = (await Bun.file(fake.log).text()).trim().split("\n");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toContain("resume th-7");
+    const task = await taskOf(calls[1]!);
+    expect(task).toContain("Task: Add a sound");
+    expect(task).toContain("You hit your usage limit.");
+    expect(() => engine.continueAgent(second, { harness: "codex" })).toThrow(/already finished/);
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("another agent can carry on, and one whose session is gone starts a new one", async () => {
+  const fake = failsOnce("No conversation found with session ID: th-7");
+  const claude = fakeAgent("claude", `read -r first\nprintf '%s\\n' "$first" > ${"${0%/*}"}/first.log\necho '{"type":"result","subtype":"error","is_error":true,"result":"Not logged in","session_id":"s-9"}'`);
+  try {
+    const { run, conversation } = engine.chat({ harness: "codex" }, "Tidy my scripts");
+    await engine.runs.whenDone(run);
+    const other = engine.continueAgent(run, { harness: "claude" });
+    expect((await engine.runs.whenDone(other)).status).toBe("failed");
+    expect(await Bun.file(claude.log).text()).not.toContain("--resume");
+    expect(JSON.parse(await Bun.file(join(claude.bin, "first.log")).text()).message.content).toContain("Tidy my scripts");
+    const back = engine.continueAgent(other, { harness: "codex" });
+    expect(await engine.runs.whenDone(back)).toMatchObject({ status: "ok", params: { conversation, continues: other } });
+    expect((await Bun.file(fake.log).text()).trim().split("\n")[1]).not.toContain("resume");
+  } finally {
+    claude.restore();
+    fake.restore();
+  }
+}, 30_000);
+
+test.skipIf(process.platform === "win32")("a stopped new script carries on as a new script, with what the person added", async () => {
+  const fake = fakeAgent(
+    "claude",
+    `IFS= read -r first
+printf '%s\\n' "$first" >> ${"${0%/*}"}/first.log
+echo '{"type":"system","subtype":"init","session_id":"s-new"}'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Working on it."}]}}'
+exec sleep 30`,
+  );
+  try {
+    const { run } = await engine.newScript("Water reminder", { harness: "claude" });
+    await until(() => said(run!).includes("Working on it."));
+    // Known before it ends, so it survives the app closing.
+    expect(engine.store.getRun(run!)!.params.session).toBe("s-new");
+    engine.runs.say(run!, "Every hour");
+    engine.runs.stop(run!);
+    expect((await engine.runs.whenDone(run!)).status).toBe("stopped");
+    const next = engine.continueAgent(run!, { harness: "claude" });
+    await until(() => said(next).includes("Working on it."));
+    engine.runs.stop(next);
+    expect(engine.continueAgent(run!, { harness: "claude" })).toBe(next); // stopping: not started again
+    await engine.runs.whenDone(next);
+    expect((await Bun.file(fake.log).text()).trim().split("\n")[1]).toContain("--resume s-new");
+    const prompt = JSON.parse((await Bun.file(join(fake.bin, "first.log")).text()).trim().split("\n")[1]!).message.content;
+    expect(prompt).toContain("It holds a placeholder");
+    expect(prompt).toContain("the person stopped it");
+    expect(prompt).toContain("- Every hour");
+    // Something else being changed there isn't this work carried on.
+    const { script } = engine.store.getRun(run!)!;
+    const newer = engine.editWith(script, { harness: "claude" }, "Make it blue");
+    expect(() => engine.continueAgent(next, { harness: "claude" })).toThrow(/busy/);
+    engine.runs.stop(newer);
+    await engine.runs.whenDone(newer);
+  } finally {
+    fake.restore();
+  }
+}, 30_000);
+
 test("a message while it waits on a question is the answer", async () => {
   const { AGENTS } = await import("../src/agents");
   const claude = AGENTS.find((a) => a.id === "claude")!;

@@ -216,7 +216,15 @@ export class Runs {
 
     // What the person said while it worked, for the next start (it couldn't take it live).
     const inbox: string[] = [];
-    let session: string | undefined;
+    // Resuming one: still its session if it ends before saying so.
+    let session = extra.session as string | undefined;
+    // Noted as soon as it's known, so the work can be continued even if the app closes meanwhile.
+    const noteSession = () => {
+      if (!st.session || st.session === session) return;
+      session = st.session;
+      run.params = { ...run.params, session };
+      this.store.saveParams(run);
+    };
     let st: ParseState = {};
     let input: { write(s: string): unknown; flush?(): unknown; end(): unknown } | null = null;
     let interrupted = false;
@@ -292,7 +300,7 @@ export class Runs {
         await Promise.all([
           lines(proc.stdout as any, (l) => {
             for (const e of agent.parse(l, st)) this.push(run, e);
-            if (st.session) session = st.session;
+            noteSession();
             if (st.result) close();
           }),
           lines(proc.stderr as any, (l) => (errTail = (errTail + l + "\n").slice(-2000))),
@@ -300,9 +308,6 @@ export class Runs {
         const code = await proc.exited;
         close();
         for (const e of flushText(st)) this.push(run, e);
-        if (st.session) session = st.session;
-        // The agent's own session, so a chat can continue it next time.
-        if (session) run.params = { ...run.params, session };
         const ok = code === 0 && (st.result?.ok ?? true);
         const why = ok || interrupted || run.stopping ? null : (st.result && !st.result.ok && st.result.text) || errTail.trim().split("\n").slice(-3).join("\n") || `${agent.short} stopped with an error.`;
         if (why) this.push(run, { t: "err", text: why + "\n", at: Date.now() });

@@ -32,6 +32,7 @@ const ALLOWED: Record<string, "GET" | "POST" | "GET POST"> = {
   "/api/run/stop": "POST",
   "/api/run/restart": "POST",
   "/api/run/say": "POST",
+  "/api/run/continue": "POST",
   "/api/run/answer": "POST",
   "/api/chat": "GET POST",
   "/api/agent-models": "GET",
