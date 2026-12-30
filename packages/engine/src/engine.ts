@@ -877,7 +877,8 @@ ${after ? this.unfinished(after) : ""}`;
     const run = this.store.getRun(id);
     if (run?.source !== "agent") throw new Error("That work is no longer in the history. Ask for it again.");
     const conversation = String(run.params.conversation ?? run.id);
-    const working = run.script === CHAT ? [...this.runs.live.values()].find((r) => r.params.conversation === conversation && !r.stopping) : this.runs.agentOn(run.script);
+    // One that is stopping counts too: it was stopped to end, not to start again.
+    const working = [...this.runs.live.values()].find((r) => r.source === "agent" && r.script === run.script && (run.script !== CHAT || r.params.conversation === conversation));
     // Pressed twice, or on another device: it's already going.
     if (working?.params.continues === id) return working.id;
     if (working) throw new Error("The AI is busy with something newer here. Try again when it's done.");

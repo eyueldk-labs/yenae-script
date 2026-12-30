@@ -720,6 +720,7 @@ exec sleep 30`,
     const next = engine.continueAgent(run!, { harness: "claude" });
     await until(() => said(next).includes("Working on it."));
     engine.runs.stop(next);
+    expect(engine.continueAgent(run!, { harness: "claude" })).toBe(next); // stopping: not started again
     await engine.runs.whenDone(next);
     expect((await Bun.file(fake.log).text()).trim().split("\n")[1]).toContain("--resume s-new");
     const prompt = JSON.parse((await Bun.file(join(fake.bin, "first.log")).text()).trim().split("\n")[1]!).message.content;
