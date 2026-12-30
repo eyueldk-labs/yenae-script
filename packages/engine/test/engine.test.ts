@@ -726,6 +726,12 @@ exec sleep 30`,
     expect(prompt).toContain("It holds a placeholder");
     expect(prompt).toContain("the person stopped it");
     expect(prompt).toContain("- Every hour");
+    // Something else being changed there isn't this work carried on.
+    const { script } = engine.store.getRun(run!)!;
+    const newer = engine.editWith(script, { harness: "claude" }, "Make it blue");
+    expect(() => engine.continueAgent(next, { harness: "claude" })).toThrow(/busy/);
+    engine.runs.stop(newer);
+    await engine.runs.whenDone(newer);
   } finally {
     fake.restore();
   }

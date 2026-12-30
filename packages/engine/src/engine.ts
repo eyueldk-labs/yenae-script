@@ -877,9 +877,10 @@ ${after ? this.unfinished(after) : ""}`;
     const run = this.store.getRun(id);
     if (run?.source !== "agent") throw new Error("That work is no longer in the history. Ask for it again.");
     const conversation = String(run.params.conversation ?? run.id);
-    // Already carried on with (pressed twice, or on another device).
     const working = run.script === CHAT ? [...this.runs.live.values()].find((r) => r.params.conversation === conversation && !r.stopping) : this.runs.agentOn(run.script);
-    if (working) return working.id;
+    // Pressed twice, or on another device: it's already going.
+    if (working?.params.continues === id) return working.id;
+    if (working) throw new Error("The AI is busy with something newer here. Try again when it's done.");
     if (run.status !== "failed" && run.status !== "stopped") throw new Error("It has already finished.");
     const task = String(run.params.message ?? run.params.task);
     if (run.script === CHAT) return this.chat(pick, task, conversation, run.params.message ? String(run.params.task) : undefined, run).run;
