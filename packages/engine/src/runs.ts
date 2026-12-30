@@ -60,6 +60,10 @@ export interface RunScript {
   /** Its file, and its code when it started (see codeOf). */
   file?: string;
   code?: string;
+  /** The same without the data files it imports. */
+  ownCode?: string;
+  /** Nobody asked for this start, so its windows don't come forward. */
+  quiet?: boolean;
 }
 
 type Run = LiveRun & {
@@ -71,6 +75,8 @@ type Run = LiveRun & {
   leave?: () => void;
   /** Set once the script's process was asked for. */
   about?: RunScript;
+  /** When its code was found to have changed. */
+  changedAt?: number;
 };
 
 /** What the next engine needs to carry on with runs: the engine's notes (see host.ts). */
@@ -365,7 +371,7 @@ export class Runs {
     });
   }
 
-  start(script: ScriptInfo, project: Project, params: Record<string, unknown>, source: RunSource, away = false): LiveRun {
+  start(script: ScriptInfo, project: Project, params: Record<string, unknown>, source: RunSource, away = false, quiet = false): LiveRun {
     const id = newRunId();
     // Secret values (passwords, keys) go to the script but are never kept in its history.
     const kept = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, (script.params as any)?.[k]?.secret && v !== "" && v != null ? SECRET : v]));
@@ -386,7 +392,7 @@ export class Runs {
     this.live.set(id, run);
     this.store.insertRun(run);
     this.emit({ type: "run", run: this.summary(run) });
-    this.launch(run, script, project, params, away).catch((e) => this.finish(run, null, e.message ?? String(e)));
+    this.launch(run, script, project, params, away, quiet).catch((e) => this.finish(run, null, e.message ?? String(e)));
     return run;
   }
 
@@ -398,15 +404,22 @@ export class Runs {
     this.emit({ type: "run", run: this.summary(run) as any });
   }
 
-  /** Files changed: notes which running scripts started with older code. */
+  /**
+   * Files changed: notes which running scripts started with older code. Returns those whose
+   * code itself changed: a data file may be one the script saves, and following that would loop.
+   */
   checkCode() {
-    for (const run of this.live.values()) {
-      if (!run.about?.file) continue;
-      const outdated = codeOf(run.about.file) !== run.about.code;
-      if (!!run.outdated === outdated) continue;
-      run.outdated = outdated;
-      this.emit({ type: "run", run: this.summary(run) });
-    }
+    return [...this.live.values()].filter((run) => {
+      const { file, code, ownCode } = run.about ?? {};
+      if (!file) return false;
+      const outdated = codeOf(file) !== code;
+      if (!!run.outdated !== outdated) {
+        run.outdated = outdated;
+        run.changedAt = outdated ? Date.now() : undefined;
+        this.emit({ type: "run", run: this.summary(run) });
+      }
+      return outdated && (!ownCode || codeOf(file, false) !== ownCode);
+    });
   }
 
   /** A line from the app in a live run's output (what it opened, closed…). */
@@ -433,12 +446,13 @@ export class Runs {
     this.emit({ type: "event", runId: run.id, event });
   }
 
-  private async launch(run: Run, script: ScriptInfo, project: Project, params: Record<string, unknown>, away: boolean) {
+  private async launch(run: Run, script: ScriptInfo, project: Project, params: Record<string, unknown>, away: boolean, quiet: boolean) {
     run.leave = () => this.finish(run, null, null);
     await ensureInstalled(project.dir, (text) => this.live.has(run.id) && this.push(run, { t: "sys", text, at: Date.now() }));
     if (run.stopping) return;
     delete run.leave;
     const code = codeOf(script.file);
+    const ownCode = codeOf(script.file, false);
     await this.hosts.spawn(run.id, script.path, project.dir, {
       YENAE_PARAMS: JSON.stringify(params),
       YENAE_EXPORT: script.export,
@@ -446,7 +460,7 @@ export class Runs {
       FORCE_COLOR: "0",
       NO_COLOR: "1",
     });
-    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon, away, params, file: script.file, code };
+    run.about = { pkgDir: project.dir, name: script.name, icon: script.icon, away, params, file: script.file, code, ownCode, quiet };
     if (run.stopping) this.hosts.kill(run.id);
   }
 

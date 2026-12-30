@@ -708,6 +708,16 @@ export class Ui {
     }, HELD_MS).unref();
   }
 
+  /** The run has something open: a window, a tray icon or a hotkey. */
+  hasOpen(run: string) {
+    return [...this.items.values()].some((i) => i.run === run);
+  }
+
+  /** The script is still answering something its window asked for. */
+  isAnswering(run: string) {
+    return [...this.items.values()].some((i) => i.run === run && i.calls?.length);
+  }
+
   /** The run shows a window that its script's next run takes over. */
   sharesWindow(run: string) {
     return [...this.items.values()].some((i) => i.run === run && i.shared && i.opening);
