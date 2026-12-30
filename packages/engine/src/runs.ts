@@ -75,8 +75,8 @@ type Run = LiveRun & {
   leave?: () => void;
   /** Set once the script's process was asked for. */
   about?: RunScript;
-  /** When its code was found to have changed. */
-  changedAt?: number;
+  /** Its code as it is now, if that changed since it started, and when that was found. */
+  changed?: { to: string; at: number };
 };
 
 /** What the next engine needs to carry on with runs: the engine's notes (see host.ts). */
@@ -415,10 +415,12 @@ export class Runs {
       const outdated = codeOf(file) !== code;
       if (!!run.outdated !== outdated) {
         run.outdated = outdated;
-        run.changedAt = outdated ? Date.now() : undefined;
         this.emit({ type: "run", run: this.summary(run) });
       }
-      return outdated && (!ownCode || codeOf(file, false) !== ownCode);
+      const now = codeOf(file, false);
+      if (!outdated || now === ownCode) run.changed = undefined;
+      else if (run.changed?.to !== now) run.changed = { to: now, at: Date.now() };
+      return !!run.changed;
     });
   }
 

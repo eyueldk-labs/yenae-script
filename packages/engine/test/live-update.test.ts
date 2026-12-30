@@ -198,6 +198,12 @@ test("a data file the script imports, which it may save itself, doesn't restart 
   await until(() => engine.runs.live.get(run)!.outdated);
   await Bun.sleep(1500);
   expect([...engine.runs.live.keys()]).toEqual([run]);
+  expect(engine.runs.checkCode()).toEqual([]);
+  // The wait for an answer counts from the change to the code, not from the data's.
+  writeFileSync(at("one.ts"), `import data from "./data.json";\n${script("Data 2", "console.log(data.length);")}`);
+  const before = Date.now();
+  expect(engine.runs.checkCode()[0]!.changed!.at).toBeGreaterThanOrEqual(before);
+  await runAfter(run);
 }, 60_000);
 
 test("new code that fails at once starts again when it's fixed", async () => {
@@ -212,19 +218,19 @@ test("new code that fails at once starts again when it's fixed", async () => {
   expect(ops("window.send").concat(ops("window.open")).some((m) => JSON.stringify(m).includes("kept"))).toBe(true);
 }, 60_000);
 
-test("an agent at work on the script finishes before it restarts", async () => {
+test.each(["l#one", "@chat"])("an agent at work (%s) finishes before the script restarts", async (where) => {
   writeFileSync(at("one.ts"), script("Before"));
   await engine.rescan();
   const first = await start("l#one");
-  const { agentOn } = engine.runs;
-  engine.runs.agentOn = () => ({}) as any;
+  const agent = { id: "run_agent", script: where, source: "agent", status: "running", events: [] } as any;
+  engine.runs.live.set(agent.id, agent);
   try {
     writeFileSync(at("one.ts"), script("After"));
     await until(() => engine.runs.live.get(first)!.outdated);
     await Bun.sleep(1500);
-    expect([...engine.runs.live.keys()]).toEqual([first]);
+    expect(engine.runs.live.has(first)).toBe(true);
   } finally {
-    engine.runs.agentOn = agentOn;
+    engine.runs.live.delete(agent.id);
   }
   await engine.rescan(); // As when an agent is done.
   await runAfter(first);

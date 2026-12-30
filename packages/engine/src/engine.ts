@@ -282,13 +282,14 @@ export class Engine {
     let again = false;
     for (const run of this.runs.checkCode()) {
       // With a mistake, or an agent still at work on it, the next change or the agent's end comes back here.
-      if (run.stopping || this.restarting.has(run.id) || this.runs.agentOn(run.script)) continue;
+      if (run.stopping || this.restarting.has(run.id) || this.agentAtWork(run.script)) continue;
       const script = this.scripts.find((s) => s.id === run.script);
       if (!script || script.error) continue;
       if (run.source !== "always" && !this.ui.hasOpen(run.id)) {
-        // Just started: what it opens may still be on its way.
+        // Just started: what it opens may still be on its way. One that opens something later did its
+        // work first, and a restart would repeat that.
         if (Date.now() - run.startedAt < STARTING_MS) again = true;
-      } else if (this.ui.isAnswering(run.id) && Date.now() - run.changedAt! < ANSWERING_MS) again = true;
+      } else if (this.ui.isAnswering(run.id) && Date.now() - run.changed!.at < ANSWERING_MS) again = true;
       else {
         this.runs.note(run.id, "The script changed, so it starts again with the new version.");
         this.restart(run.id, run.about!.away, true).then(
@@ -303,12 +304,20 @@ export class Engine {
     for (const [id, last] of this.failedStarts) {
       const script = this.scripts.find((s) => s.id === id);
       if (Date.now() - last.at > RETRY_FOR_MS) this.failedStarts.delete(id);
-      else if (script && !script.error && !this.runs.agentOn(id) && codeOf(last.file, false) !== last.ownCode) this.noteFailedStart(this.run(id, last.params, "manual", last.away, true));
+      else if (script && !script.error && !this.agentAtWork(id) && codeOf(last.file, false) !== last.ownCode) this.noteFailedStart(this.run(id, last.params, "manual", last.away, true));
     }
     if (again) this.followSoon(1000);
   }
 
-  /** If new code fails right away, its fix starts the script again (always-on scripts do so anyway). */
+  /** An agent is changing this script, or a chat, which can change any, is working. */
+  private agentAtWork(script: string) {
+    return !!this.runs.agentOn(script) || [...this.runs.live.values()].some((r) => r.script === CHAT && r.status === "running" && !r.stopping);
+  }
+
+  /**
+   * If new code fails right away, its fix starts the script again (always-on scripts do so anyway).
+   * Not after the person's own Restart: that can be a one-off job, which isn't to start unasked.
+   */
   private noteFailedStart(run: LiveRun) {
     const live = this.runs.live.get(run.id);
     this.runs.whenDone(run.id).then((r) => {
